@@ -1,0 +1,21 @@
+scripts/test-package.ps1
+  s_6d3d21d260996b::t_d4083b6d0126ba 17,23-24
+scripts/package.ps1
+  s_6d3d21d260996b::t_d4083b6d0126ba 23-43
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "806c98fef76c0d815487e7029890c72dc8b41bda",
+  "prompts": {},
+  "sessions": {
+    "s_6d3d21d260996b": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a21ffe-0df4-7d13-9238-19999c559b59",
+        "model": "gpt-6-astra"
+      },
+      "human_author": "grim <75869731+ripgrim@users.noreply.github.com>"
+    }
+  }
+}

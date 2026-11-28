@@ -6,6 +6,7 @@ mod launch;
 mod native;
 mod reconcile;
 mod server;
+mod update;
 mod wizard;
 use anyhow::Result;
 use clap::{Parser, Subcommand};
@@ -18,6 +19,8 @@ struct Cli {
 }
 #[derive(Subcommand)]
 enum Command {
+    /// Download and install the latest release after verifying its SHA-256.
+    Update,
     /// Run native behavior and recovery/reopen checks in owned disposable processes.
     ProbeStudio {
         executable: std::path::PathBuf,
@@ -92,6 +95,7 @@ enum Command {
 #[tokio::main]
 async fn main() -> Result<()> {
     match Cli::parse().command {
+        Some(Command::Update) => update::run().await?,
         Some(Command::ProbeStudio {
             executable,
             session,

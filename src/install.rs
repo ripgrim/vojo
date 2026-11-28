@@ -64,7 +64,7 @@ fn user_path() -> Result<(String, u32)> {
     Ok((String::from_utf16(&bytes[..end])?, kind))
 }
 
-fn copy_release(from: &Path, to: &Path) -> Result<()> {
+pub(crate) fn release_files(from: &Path) -> Result<Vec<std::path::PathBuf>> {
     let files = [
         "vojo.exe",
         "LICENSE",
@@ -80,9 +80,22 @@ fn copy_release(from: &Path, to: &Path) -> Result<()> {
             "Missing {file}. Extract the full Vojo release ZIP before running install"
         );
     }
+    let mut result: Vec<std::path::PathBuf> = files.iter().map(std::path::PathBuf::from).collect();
+    for entry in std::fs::read_dir(from.join("licenses"))? {
+        let entry = entry?;
+        ensure!(entry.file_type()?.is_file(), "Unexpected license entry");
+        let path = std::path::PathBuf::from("licenses").join(entry.file_name());
+        if !result.contains(&path) {
+            result.push(path);
+        }
+    }
+    Ok(result)
+}
+fn copy_release(from: &Path, to: &Path) -> Result<()> {
+    let files = release_files(from)?;
     std::fs::create_dir_all(to.join("licenses"))?;
     for file in files {
-        let source = from.join(file);
+        let source = from.join(&file);
         let destination = to.join(file);
         if destination.is_file() && std::fs::read(&source)? == std::fs::read(&destination)? {
             continue;

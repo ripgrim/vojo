@@ -1,13 +1,12 @@
 'use strict';
-// Exact-build ABI: see native-build.json. Never use these RVAs on another build.
-const base=Process.mainModule.base;
-const readNative=new NativeFunction(base.add(0x37ba90),'pointer',['pointer','pointer','pointer']);
-const writeNative=new NativeFunction(base.add(0x24cc80),'bool',['pointer','pointer','uint64','pointer','uint64']);
-const dropString=new NativeFunction(base.add(0x233200),'void',['pointer']);
-const treeNative=new NativeFunction(base.add(0x3746f0),'pointer',['pointer','pointer','pointer']);
-const dropResult=new NativeFunction(base.add(0x3880f0),'void',['pointer']);
-const createNative=new NativeFunction(base.add(0x3935b0),'pointer',['pointer','pointer','pointer']);
-const allocateNative=new NativeFunction(base.add(0x5ae47b0),'pointer',['pointer','uint32','uint64']);
+// Native ABI is authorized by the embedded compatibility contract before loading.
+const readNative=new NativeFunction(nativeAddress('read_source'),'pointer',['pointer','pointer','pointer']);
+const writeNative=new NativeFunction(nativeAddress('write_source'),'bool',['pointer','pointer','uint64','pointer','uint64']);
+const dropString=new NativeFunction(nativeAddress('drop_string'),'void',['pointer']);
+const treeNative=new NativeFunction(nativeAddress('read_tree'),'pointer',['pointer','pointer','pointer']);
+const dropResult=new NativeFunction(nativeAddress('drop_result'),'void',['pointer']);
+const createNative=new NativeFunction(nativeAddress('create_instance'),'pointer',['pointer','pointer','pointer']);
+const allocateNative=new NativeFunction(nativeAddress('allocate'),'pointer',['pointer','uint32','uint64']);
 const freeNative=new NativeFunction(Module.getGlobalExportByName('HeapFree'),'bool',['pointer','uint32','pointer']);
 const getHeap=new NativeFunction(Module.getGlobalExportByName('GetProcessHeap'),'pointer',[]);
 const borrowed=new Set();
@@ -47,7 +46,7 @@ function createNode(handle,parent,className,name){
 function readTree(handle,all=false) {
  const out=Memory.alloc(56),collapsed=Memory.alloc(32),flag=Memory.alloc(1),closure=Memory.alloc(24);
  // Private empty collapsed set: enumerate descendants without changing Explorer.
- Memory.copy(collapsed,base.add(0x8ee7e00),32);flag.writeU8(0);
+ Memory.copy(collapsed,nativeAddress('empty_collapsed_set'),32);flag.writeU8(0);
  closure.writePointer(collapsed);closure.add(8).writePointer(flag);closure.add(16).writePointer(ptr(0));
  treeNative(out,handle,closure);
  const tag=out.readS64().toString();
@@ -102,7 +101,7 @@ function validate(handle,id,expectedContext) {
  if(!entry)throw new Error('Script is no longer present in the Studio hierarchy');
  return entry;
 }
-Interceptor.attach(base.add(0x24d190),{
+Interceptor.attach(nativeAddress('editor_frame'),{
  onEnter(args){
   frame++;context=contextKey(args[5]);
   const job=queue.shift();if(!job)return;
@@ -111,7 +110,7 @@ Interceptor.attach(base.add(0x24d190),{
  }
 });
 rpc.exports={
- status(){return {pid:Process.id,module:Process.mainModule.path,frame,context};},
+ status(){return {pid:Process.id,module:Process.mainModule.path,frame,context,compatibility:VOJO_PROFILE};},
  list(){return enqueue(handle=>({context,scripts:readTree(handle)}));},
  snapshot(){return enqueue(handle=>{
   let bytes=0;

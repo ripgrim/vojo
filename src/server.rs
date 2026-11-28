@@ -383,7 +383,7 @@ impl Mcp {
 }
 impl ServerHandler for Mcp {
     fn get_info(&self) -> ServerConfig {
-        ServerConfig::new(ServerCapabilities::builder().enable_tools().build()).with_server_info(Implementation::new("vojo",env!("CARGO_PKG_VERSION"))).with_instructions("Vojo controls one explicit Vortex Studio process and project root. Windows x64, Studio 0.10.1 exact build only. Preview two-way sync before starting. Read before guarded writes; inspect conflicts and partial results. Deletions never propagate automatically. Object edits are direct Studio edits, not file sync. Save/export in Studio; native edits reset Studio undo history. Backups and guarded source undo are available. Reconnect after changing projects. No execution or cloud publishing tools.")
+        ServerConfig::new(ServerCapabilities::builder().enable_tools().build()).with_server_info(Implementation::new("vojo",env!("CARGO_PKG_VERSION"))).with_instructions("Vojo controls one explicit Vortex Studio process and project root. Windows x64. Native bindings are discovered and checked against a verified Studio ABI profile; unknown contracts are refused. Preview two-way sync before starting. Read before guarded writes; inspect conflicts and partial results. Deletions never propagate automatically. Object edits are direct Studio edits, not file sync. Save/export in Studio; native edits reset Studio undo history. Backups and guarded source undo are available. Reconnect after changing projects. No execution or cloud publishing tools.")
     }
     async fn list_tools(
         &self,

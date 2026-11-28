@@ -12,8 +12,14 @@ use std::{
 };
 pub trait Native {
     fn call(&mut self, method: &str, args: Value) -> Result<Value>;
+    fn compatibility(&self) -> Value {
+        Value::Null
+    }
 }
 impl Native for Bridge {
+    fn compatibility(&self) -> Value {
+        self.compatibility.clone()
+    }
     fn call(&mut self, method: &str, args: Value) -> Result<Value> {
         Bridge::call(self, method, args)
     }
@@ -381,7 +387,7 @@ impl Engine {
                 Ok(json!({"connected":false}))
             }
             "sync_status" => Ok(
-                json!({"root":self.root,"pid":self.pid,"connected":self.bridge.is_some(),"watching":self.watching,"last_error":self.last_error,"conflict_count":self.announced.len(),"output":{"enabled":self.bridge.is_some(),"delivered":self.delivered,"fallback_events":self.fallback,"last_error":self.output_error}}),
+                json!({"root":self.root,"pid":self.pid,"compatibility":self.bridge.as_ref().map(|b|b.compatibility()),"connected":self.bridge.is_some(),"watching":self.watching,"last_error":self.last_error,"conflict_count":self.announced.len(),"output":{"enabled":self.bridge.is_some(),"delivered":self.delivered,"fallback_events":self.fallback,"last_error":self.output_error}}),
             ),
             "studio_list_scripts" => self.call("list", json!([])),
             "studio_read_script" => self.read(string(&a, "script_id")?),

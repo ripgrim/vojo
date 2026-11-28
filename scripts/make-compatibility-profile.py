@@ -1,0 +1,95 @@
+"""Generate the embedded contract from the already-validated Studio build."""
+import argparse
+import hashlib
+import json
+import struct
+from pathlib import Path
+
+REFERENCE = "97a74f11ed89bdbd3c0294eeef739f0e204265b42b2433c0e15090fe59d5620e"
+TARGETS = {
+    "editor_frame": 0x24D190, "read_source": 0x37BA90, "write_source": 0x24CC80,
+    "drop_string": 0x233200, "read_tree": 0x3746F0, "drop_result": 0x3880F0,
+    "create_instance": 0x3935B0, "allocate": 0x5AE47B0,
+    "set_property": 0x3952E0, "drop_property": 0x385ED0,
+    "resolve_instance": 0x185EC0, "drop_resolved": 0x385EF0,
+    "get_property": 0x6EDBA00, "tree_inner": 0x34EF00,
+    "append_output": 0x345B70, "output_frame": 0x286E50,
+    "empty_collapsed_set": 0x8EE7E00,
+}
+
+def generate(file):
+    data = file.read_bytes()
+    assert hashlib.sha256(data).hexdigest() == REFERENCE, "Only the validated reference may generate this ABI profile"
+    u16 = lambda o: struct.unpack_from('<H', data, o)[0]
+    u32 = lambda o: struct.unpack_from('<I', data, o)[0]
+    u64 = lambda o: struct.unpack_from('<Q', data, o)[0]
+    pe = u32(0x3C)
+    opt = pe + 24
+    table = opt + u16(pe + 20)
+    image_base = u64(opt + 24)
+    sections = []
+    for i in range(u16(pe + 6)):
+        at = table + i * 40
+        name = data[at:at+8]
+        vs, rva, size, raw = struct.unpack_from('<IIII', data, at+8)
+        sections.append(dict(name=name, rva=rva, size=vs, raw=raw, raw_size=size, flags=u32(at+36)))
+    sections.sort(key=lambda s: s['rva'])
+    def raw(rva):
+        s = next(s for s in sections if s['rva'] <= rva < s['rva'] + min(s['size'], s['raw_size']))
+        return s['raw'] + rva - s['rva']
+    dirs = [struct.unpack_from('<II', data, opt+112+i*8) for i in range(16)]
+    relocations = []
+    at, length = dirs[5]
+    end = at + length
+    while at < end:
+        page, size = struct.unpack_from('<II', data, raw(at))
+        assert size >= 8 and size % 2 == 0
+        for entry in range(at+8, at+size, 2):
+            value = u16(raw(entry))
+            assert value >> 12 in (0, 10)
+            if value >> 12 == 10:
+                relocations.append(page + (value & 4095))
+        at += size
+    relocations.sort()
+    contract = hashlib.sha256(b'vojo-contract-v1\0')
+    contract.update(struct.pack('<HHIIHHQQQQ', u16(pe+4), u16(opt), u32(opt+16), u32(opt+32), u16(opt+68), u16(opt+70), u64(opt+72), u64(opt+80), u64(opt+88), u64(opt+96)))
+    for i, (rva, size) in enumerate(dirs):
+        if i not in (2, 4):
+            contract.update(struct.pack('<III', i, rva, size))
+    for section in sections:
+        if section['name'].rstrip(b'\0') == b'.rsrc':
+            continue
+        contract.update(section['name'])
+        contract.update(struct.pack('<III', section['rva'], section['size'], section['flags']))
+        body = bytearray(data[section['raw']:section['raw']+min(section['raw_size'], section['size'])])
+        body.extend(b'\0' * (section['size'] - len(body)))
+        for rva in relocations:
+            if section['rva'] <= rva < section['rva']+section['size']:
+                offset = rva-section['rva']
+                value = struct.unpack_from('<Q', body, offset)[0]
+                struct.pack_into('<Q', body, offset, (value-image_base) % (1 << 64))
+        contract.update(body)
+    targets = []
+    for name, rva in TARGETS.items():
+        section = next(s for s in sections if s['rva'] <= rva < s['rva']+s['size'])
+        body = bytearray(data[raw(rva):raw(rva)+128])
+        reloc = []
+        for address in relocations:
+            if rva <= address < rva + len(body):
+                offset = address-rva
+                assert offset+8 <= len(body)
+                reloc.append(dict(offset=offset, target_rva=u64(raw(address))-image_base))
+                body[offset:offset+8] = b'\0'*8
+        targets.append(dict(name=name, section=section['name'].rstrip(b'\0').decode(), pattern=body.hex(), relocations=reloc))
+    return dict(schema=1, abi='vortex-0.10.1-win64', reference_sha256=REFERENCE,
+                contract_sha256=contract.hexdigest(), targets=targets)
+
+if __name__ == '__main__':
+    parser = argparse.ArgumentParser()
+    parser.add_argument('studio', type=Path)
+    parser.add_argument('output', type=Path)
+    args = parser.parse_args()
+    profile = generate(args.studio)
+    args.output.parent.mkdir(parents=True, exist_ok=True)
+    args.output.write_text(json.dumps(profile, indent=2)+'\n', encoding='utf8')
+    print(json.dumps({'abi': profile['abi'], 'targets': len(profile['targets']), 'contract_sha256': profile['contract_sha256']}))

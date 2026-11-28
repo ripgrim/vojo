@@ -36,6 +36,8 @@ jobs:
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
       - name: Test release binary and transports
         run: |
+          node --test tests/bindings.test.cjs
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
           cargo test --release --locked
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
       - name: Package executable and licenses
@@ -93,5 +95,5 @@ jobs:
           TAG: ${{ github.ref_name }}
         run: |
           $files = @(Get-ChildItem dist/* | ForEach-Object FullName)
-          gh release create $env:TAG @files --verify-tag --draft --title "Vojo $env:TAG" --notes 'Windows x64. Vortex Studio 0.10.1 only. Experimental native bridge. Extract the ZIP, run .\vojo.exe install, then open a new terminal and run vojo.'
+          gh release create $env:TAG @files --verify-tag --draft --title "Vojo $env:TAG" --notes 'Windows x64. Discovers native bindings and requires a verified Studio ABI profile; unknown code/data changes are refused. Verified with Studio 0.10.1. Extract the ZIP, run .\vojo.exe install, then open a new terminal and run vojo.'
           if ($LASTEXITCODE) { exit $LASTEXITCODE }

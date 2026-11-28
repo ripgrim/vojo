@@ -58,7 +58,6 @@ unsafe extern "C" {
     ) -> u64;
     fn g_signal_handler_disconnect(object: Ptr, id: u64);
 }
-pub const STUDIO_SHA256: &str = "97a74f11ed89bdbd3c0294eeef739f0e204265b42b2433c0e15090fe59d5620e";
 pub fn hash(bytes: impl AsRef<[u8]>) -> String {
     format!("{:x}", Sha256::digest(bytes.as_ref()))
 }
@@ -104,6 +103,7 @@ unsafe extern "C" fn message(_: Ptr, raw: *const c_char, _: Ptr, data: Ptr) {
     }
 }
 pub struct Bridge {
+    pub compatibility: Value,
     manager: Ptr,
     device: Ptr,
     session: Ptr,
@@ -118,12 +118,10 @@ pub struct Bridge {
 impl Bridge {
     pub fn attach(pid: u32) -> Result<Self> {
         let before = identity(pid)?;
-        ensure!(
-            hash(std::fs::read(&before.0)?) == STUDIO_SHA256,
-            "Unsupported Studio build; expected Vortex Studio 0.10.1 SHA-256 {STUDIO_SHA256}"
-        );
+        let verified = crate::compatibility::verify(&before.0)?;
         let (tx, rx) = mpsc::channel();
         let mut b = Self {
+            compatibility: verified.summary(),
             manager: null_mut(),
             device: null_mut(),
             session: null_mut(),
@@ -149,11 +147,14 @@ impl Bridge {
             check(error)?;
             b.session = frida_device_attach_sync(b.device, pid, null_mut(), null_mut(), &mut error);
             check(error)?;
-            let source = CString::new(concat!(
+            let source = CString::new(format!(
+                "const VOJO_BINDINGS={};\nconst VOJO_MODULE_PATH={};\nconst VOJO_PROFILE={};\n{}\n{}\n{}\n{}",
+                serde_json::to_string(&verified.bindings)?,
+                serde_json::to_string(&before.0)?,
+                verified.summary(),
+                include_str!("../agents/verify-bindings.js"),
                 include_str!("../agents/agent.js"),
-                "\n",
                 include_str!("../agents/instance-agent.js"),
-                "\n",
                 include_str!("../agents/output-agent.js")
             ))?;
             b.script = frida_session_create_script_sync(
@@ -188,6 +189,8 @@ impl Bridge {
             identity(pid)? == before,
             "Studio process changed while attaching"
         );
+        // Exercise the read-only hierarchy/source path before exposing a connection.
+        b.call("snapshot", json!([]))?;
         Ok(b)
     }
     pub fn call(&mut self, method: &str, args: Value) -> Result<Value> {

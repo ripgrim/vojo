@@ -1,9 +1,9 @@
-// Loaded in the same Frida script as agent.js. Exact pinned-build ABI only.
-const setPropertyNative=new NativeFunction(base.add(0x3952e0),'pointer',['pointer','pointer','pointer']);
-const dropPropertyNative=new NativeFunction(base.add(0x385ed0),'void',['pointer']);
-const resolveInstanceNative=new NativeFunction(base.add(0x185ec0),'pointer',['pointer','pointer','uint64']);
-const dropResolvedNative=new NativeFunction(base.add(0x385ef0),'void',['pointer']);
-const getPropertyNative=new NativeFunction(base.add(0x6edba00),'pointer',['pointer','pointer','pointer','uint64']);
+// Loaded in the same Frida script as agent.js. Verified native ABI only.
+const setPropertyNative=new NativeFunction(nativeAddress('set_property'),'pointer',['pointer','pointer','pointer']);
+const dropPropertyNative=new NativeFunction(nativeAddress('drop_property'),'void',['pointer']);
+const resolveInstanceNative=new NativeFunction(nativeAddress('resolve_instance'),'pointer',['pointer','pointer','uint64']);
+const dropResolvedNative=new NativeFunction(nativeAddress('drop_resolved'),'void',['pointer']);
+const getPropertyNative=new NativeFunction(nativeAddress('get_property'),'pointer',['pointer','pointer','pointer','uint64']);
 const typeTags={Bool:0,Number:1,Integer:1,String:2,Vector3:3,Vector2:4,Color3:6,UDim:7,UDim2:8};
 const typeLengths={Vector3:3,Vector2:2,Color3:3,UDim:2,UDim2:4};
 const spec=(type,extra={})=>({type,...extra});
@@ -70,7 +70,7 @@ function scopedPropertyRead(activeContext){
 }
 let originalTreeInner;
 const treeInnerCallback=new NativeCallback((out,ctx,closure)=>{scopedPropertyRead(ctx);return originalTreeInner(out,ctx,closure);},'pointer',['pointer','pointer','pointer']);
-const treeInnerOriginal=Interceptor.replaceFast(base.add(0x34ef00),treeInnerCallback);
+const treeInnerOriginal=Interceptor.replaceFast(nativeAddress('tree_inner'),treeInnerCallback);
 originalTreeInner=new NativeFunction(treeInnerOriginal,'pointer',['pointer','pointer','pointer']);
 Interceptor.flush();
 function propertyRecord(handle,entry,names){

@@ -1,5 +1,5 @@
 // Exact-build Output history collector; independent of project edits and pane visibility.
-const appendOutputNative=new NativeFunction(base.add(0x345b70),'void',['pointer','uint8','pointer']);
+const appendOutputNative=new NativeFunction(nativeAddress('append_output'),'void',['pointer','uint8','pointer']);
 const outputLevels={info:0,warning:1,error:2};
 const outputQueue=[];
 let outputFrames=0;
@@ -30,7 +30,7 @@ function outputMessage(resource,level,message){
   borrowed.delete(keep);
  }
 }
-Interceptor.attach(base.add(0x286e50),{
+Interceptor.attach(nativeAddress('output_frame'),{
  onEnter(args){
   outputFrames++;
   // R9 is the scoped ResMut wrapper. Never retain its pointee after this callback.

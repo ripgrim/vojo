@@ -1,3 +1,4 @@
+mod compatibility;
 mod engine;
 mod files;
 mod install;
@@ -17,6 +18,10 @@ struct Cli {
 }
 #[derive(Subcommand)]
 enum Command {
+    /// Verify a Studio executable without starting it or attaching to it.
+    CheckStudio {
+        executable: std::path::PathBuf,
+    },
     /// Install this release onto your user PATH. No administrator access required.
     Install,
     /// Pick a Studio window and folder, then start two-way sync in the background.
@@ -75,6 +80,9 @@ enum Command {
 #[tokio::main]
 async fn main() -> Result<()> {
     match Cli::parse().command {
+        Some(Command::CheckStudio { executable }) => {
+            println!("{}", compatibility::verify(&executable)?.summary())
+        }
         Some(Command::Install) => install::install()?,
         None => wizard::start(None, None, false).await?,
         Some(Command::Start { folder, pid, yes }) => wizard::start(folder, pid, yes).await?,

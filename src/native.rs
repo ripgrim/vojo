@@ -1,0 +1,261 @@
+//! Minimal Frida Core 17.11.0 ABI. All handles and calls stay on one owner thread.
+use anyhow::{Result, bail, ensure};
+use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
+use std::{
+    ffi::{CStr, CString, c_char, c_void},
+    ptr::null_mut,
+    sync::mpsc,
+    time::{Duration, Instant},
+};
+type Ptr = *mut c_void;
+#[repr(C)]
+struct GError {
+    domain: u32,
+    code: i32,
+    message: *const c_char,
+}
+unsafe extern "C" {
+    fn frida_init();
+    fn frida_device_manager_new() -> Ptr;
+    fn frida_device_manager_get_device_by_type_sync(
+        manager: Ptr,
+        kind: i32,
+        timeout: i32,
+        cancel: Ptr,
+        error: *mut *mut GError,
+    ) -> Ptr;
+    fn frida_device_attach_sync(
+        device: Ptr,
+        pid: u32,
+        options: Ptr,
+        cancel: Ptr,
+        error: *mut *mut GError,
+    ) -> Ptr;
+    fn frida_session_create_script_sync(
+        session: Ptr,
+        source: *const c_char,
+        options: Ptr,
+        cancel: Ptr,
+        error: *mut *mut GError,
+    ) -> Ptr;
+    fn frida_script_load_sync(script: Ptr, cancel: Ptr, error: *mut *mut GError);
+    fn frida_script_unload_sync(script: Ptr, cancel: Ptr, error: *mut *mut GError);
+    fn frida_script_post(script: Ptr, json: *const c_char, data: Ptr);
+    fn frida_session_is_detached(session: Ptr) -> i32;
+    fn frida_session_detach_sync(session: Ptr, cancel: Ptr, error: *mut *mut GError);
+    fn frida_device_manager_close_sync(manager: Ptr, cancel: Ptr, error: *mut *mut GError);
+    fn frida_unref(object: Ptr);
+    fn g_error_free(error: *mut GError);
+    fn g_main_context_iteration(context: Ptr, may_block: i32) -> i32;
+    fn g_signal_connect_data(
+        object: Ptr,
+        signal: *const c_char,
+        callback: Option<unsafe extern "C" fn()>,
+        data: Ptr,
+        destroy: Option<unsafe extern "C" fn(Ptr, Ptr)>,
+        flags: i32,
+    ) -> u64;
+    fn g_signal_handler_disconnect(object: Ptr, id: u64);
+}
+pub const STUDIO_SHA256: &str = "97a74f11ed89bdbd3c0294eeef739f0e204265b42b2433c0e15090fe59d5620e";
+pub fn hash(bytes: impl AsRef<[u8]>) -> String {
+    format!("{:x}", Sha256::digest(bytes.as_ref()))
+}
+pub fn processes() -> Value {
+    let system = sysinfo::System::new_all();
+    json!(system.processes().iter().filter(|(_, p)| p.name().eq_ignore_ascii_case("VortexStudio.exe")).map(|(id,p)| json!({"pid":id.as_u32(), "exe":p.exe(), "name":p.name().to_string_lossy(), "started":p.start_time()})).collect::<Vec<_>>())
+}
+fn identity(pid: u32) -> Result<(std::path::PathBuf, u64)> {
+    let system = sysinfo::System::new_all();
+    let p = system
+        .process(sysinfo::Pid::from_u32(pid))
+        .ok_or_else(|| anyhow::anyhow!("Studio PID no longer exists"))?;
+    ensure!(
+        p.name().eq_ignore_ascii_case("VortexStudio.exe"),
+        "PID is not Vortex Studio"
+    );
+    Ok((
+        p.exe()
+            .ok_or_else(|| anyhow::anyhow!("Cannot read process executable"))?
+            .to_path_buf(),
+        p.start_time(),
+    ))
+}
+unsafe fn check(error: *mut GError) -> Result<()> {
+    if !error.is_null() {
+        let message = unsafe { CStr::from_ptr((*error).message) }
+            .to_string_lossy()
+            .into_owned();
+        unsafe { g_error_free(error) };
+        bail!(message);
+    }
+    Ok(())
+}
+unsafe extern "C" fn message(_: Ptr, raw: *const c_char, _: Ptr, data: Ptr) {
+    // The callback only copies data into a channel; it never touches bridge state.
+    let tx = unsafe { &*(data as *const mpsc::Sender<String>) };
+    if !raw.is_null() {
+        let _ = tx.send(
+            unsafe { CStr::from_ptr(raw) }
+                .to_string_lossy()
+                .into_owned(),
+        );
+    }
+}
+pub struct Bridge {
+    manager: Ptr,
+    device: Ptr,
+    session: Ptr,
+    script: Ptr,
+    signal: u64,
+    sender: Box<mpsc::Sender<String>>,
+    receiver: mpsc::Receiver<String>,
+    serial: u64,
+    pub context: Option<String>,
+    failed: bool,
+}
+impl Bridge {
+    pub fn attach(pid: u32) -> Result<Self> {
+        let before = identity(pid)?;
+        ensure!(
+            hash(std::fs::read(&before.0)?) == STUDIO_SHA256,
+            "Unsupported Studio build; expected Vortex Studio 0.10.1 SHA-256 {STUDIO_SHA256}"
+        );
+        let (tx, rx) = mpsc::channel();
+        let mut b = Self {
+            manager: null_mut(),
+            device: null_mut(),
+            session: null_mut(),
+            script: null_mut(),
+            signal: 0,
+            sender: Box::new(tx),
+            receiver: rx,
+            serial: 0,
+            context: None,
+            failed: false,
+        };
+        unsafe {
+            frida_init();
+            b.manager = frida_device_manager_new();
+            let mut error = null_mut();
+            b.device = frida_device_manager_get_device_by_type_sync(
+                b.manager,
+                0,
+                5000,
+                null_mut(),
+                &mut error,
+            );
+            check(error)?;
+            b.session = frida_device_attach_sync(b.device, pid, null_mut(), null_mut(), &mut error);
+            check(error)?;
+            let source = CString::new(concat!(
+                include_str!("../agents/agent.js"),
+                "\n",
+                include_str!("../agents/instance-agent.js"),
+                "\n",
+                include_str!("../agents/output-agent.js")
+            ))?;
+            b.script = frida_session_create_script_sync(
+                b.session,
+                source.as_ptr(),
+                null_mut(),
+                null_mut(),
+                &mut error,
+            );
+            check(error)?;
+            b.signal = g_signal_connect_data(
+                b.script,
+                c"message".as_ptr(),
+                Some(std::mem::transmute::<
+                    unsafe extern "C" fn(Ptr, *const c_char, Ptr, Ptr),
+                    unsafe extern "C" fn(),
+                >(message)),
+                (&mut *b.sender as *mut mpsc::Sender<String>).cast(),
+                None,
+                0,
+            );
+            frida_script_load_sync(b.script, null_mut(), &mut error);
+            check(error)?;
+        }
+        let status = b.call("status", json!([]))?;
+        ensure!(
+            std::path::Path::new(status["module"].as_str().unwrap_or_default()).canonicalize()?
+                == before.0.canonicalize()?,
+            "Attached module does not match verified binary"
+        );
+        ensure!(
+            identity(pid)? == before,
+            "Studio process changed while attaching"
+        );
+        Ok(b)
+    }
+    pub fn call(&mut self, method: &str, args: Value) -> Result<Value> {
+        ensure!(
+            !self.failed && unsafe { frida_session_is_detached(self.session) } == 0,
+            "Studio disconnected; reconnect before continuing"
+        );
+        self.serial += 1;
+        let request =
+            CString::new(json!(["frida:rpc", self.serial, "call", method, args]).to_string())?;
+        unsafe { frida_script_post(self.script, request.as_ptr(), null_mut()) };
+        let deadline = Instant::now() + Duration::from_secs(8);
+        loop {
+            while unsafe { g_main_context_iteration(null_mut(), 0) } != 0 {}
+            while let Ok(raw) = self.receiver.try_recv() {
+                let msg: Value = serde_json::from_str(&raw)?;
+                if msg["type"] == "error" {
+                    bail!("Native agent error: {}", msg["description"]);
+                }
+                if msg["type"] != "send" {
+                    continue;
+                }
+                let p = &msg["payload"];
+                if p[0] != "frida:rpc" || p[1] != self.serial {
+                    continue;
+                }
+                if p[2] != "ok" {
+                    bail!("{}", p[3].as_str().unwrap_or("Native operation failed"));
+                }
+                let result = p[3].clone();
+                if let Some(ctx) = result.get("context").and_then(Value::as_str) {
+                    if let Some(expected) = &self.context {
+                        ensure!(ctx == expected, "Studio project changed; reconnect");
+                    } else {
+                        self.context = Some(ctx.to_owned());
+                    }
+                }
+                return Ok(result);
+            }
+            if Instant::now() >= deadline {
+                self.failed = true;
+                bail!("Native RPC timed out; reconnect and inspect current state before retrying");
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+}
+impl Drop for Bridge {
+    fn drop(&mut self) {
+        unsafe {
+            if !self.script.is_null() {
+                frida_script_unload_sync(self.script, null_mut(), null_mut());
+                if self.signal != 0 {
+                    g_signal_handler_disconnect(self.script, self.signal);
+                }
+                frida_unref(self.script);
+            }
+            if !self.session.is_null() {
+                frida_session_detach_sync(self.session, null_mut(), null_mut());
+                frida_unref(self.session);
+            }
+            if !self.device.is_null() {
+                frida_unref(self.device);
+            }
+            if !self.manager.is_null() {
+                frida_device_manager_close_sync(self.manager, null_mut(), null_mut());
+                frida_unref(self.manager);
+            }
+        }
+    }
+}

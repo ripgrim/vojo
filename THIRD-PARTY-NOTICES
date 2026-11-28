@@ -1,0 +1,4 @@
+Frida Core 17.11.0 is statically linked into vojo.exe.
+Source: https://github.com/frida/frida/tree/17.11.0
+License: licenses/Frida-wxWindows.txt and licenses/LGPL-2.0.txt
+Rust dependency notices are generated into RUST-LICENSES.json in each release archive.

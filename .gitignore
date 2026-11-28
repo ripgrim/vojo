@@ -1,0 +1,8 @@
+/target/
+/.native/
+/lab/
+/.vojo/
+/.vortex-sync/
+/dist/
+*.vrtx
+!tests/fixtures/*.vrtx

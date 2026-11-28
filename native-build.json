@@ -1,0 +1,8 @@
+{
+  "platform": "windows-x86_64",
+  "studio_version": "0.10.1",
+  "studio_sha256": "97a74f11ed89bdbd3c0294eeef739f0e204265b42b2433c0e15090fe59d5620e",
+  "frida_version": "17.11.0",
+  "frida_devkit_sha256": "4fddcb3b191394d4ed7b9bbda805fc2e13bf40ab6f86ea6d92fb1328606772b3",
+  "frida_source": "https://github.com/frida/frida/tree/17.11.0"
+}

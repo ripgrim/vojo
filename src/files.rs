@@ -1,0 +1,373 @@
+use anyhow::{Result, ensure};
+use serde_json::{Value, json};
+use std::{
+    fs::{self, File, OpenOptions},
+    io::{Read, Seek, SeekFrom, Write},
+    os::windows::fs::{MetadataExt, OpenOptionsExt},
+    path::{Path, PathBuf},
+};
+pub const MAX_SOURCE: usize = 1024 * 1024;
+pub const SERVICES: [&str; 4] = [
+    "ReplicatedStorage",
+    "StarterPlayerScripts",
+    "StarterCharacterScripts",
+    "ServerScriptService",
+];
+pub fn service(name: &str) -> Option<&'static str> {
+    SERVICES
+        .into_iter()
+        .find(|s| s.eq_ignore_ascii_case(&name.replace(' ', "")))
+}
+pub fn name(s: &str) -> Result<()> {
+    let stem = s.split('.').next().unwrap_or("").to_ascii_lowercase();
+    ensure!(
+        !s.is_empty()
+            && !s.ends_with(['.', ' '])
+            && !s
+                .chars()
+                .any(|c| c.is_control() || "<>:\"/\\|?*".contains(c))
+            && !["con", "prn", "aux", "nul"].contains(&stem.as_str())
+            && !(stem.len() == 4
+                && (stem.starts_with("com") || stem.starts_with("lpt"))
+                && matches!(stem.as_bytes()[3], b'1'..=b'9')),
+        "Invalid path component: {s}"
+    );
+    Ok(())
+}
+pub fn native_path(s: &str) -> Result<()> {
+    let parts: Vec<_> = s.split('/').collect();
+    ensure!(
+        parts.len() >= 2 && SERVICES.contains(&parts[0]),
+        "Use a canonical service/script path"
+    );
+    for p in parts {
+        name(p)?;
+    }
+    Ok(())
+}
+pub fn source(s: &str) -> Result<()> {
+    ensure!(s.len() <= MAX_SOURCE, "Script exceeds 1 MiB");
+    Ok(())
+}
+fn plain(path: &Path) -> Result<()> {
+    ensure!(
+        fs::symlink_metadata(path)?.file_attributes() & 0x400 == 0,
+        "Reparse points are not supported: {}",
+        path.display()
+    );
+    Ok(())
+}
+fn check_handle(
+    file: &File,
+) -> Result<windows_sys::Win32::Storage::FileSystem::BY_HANDLE_FILE_INFORMATION> {
+    use std::os::windows::io::AsRawHandle;
+    let mut info = unsafe { std::mem::zeroed() };
+    ensure!(
+        unsafe {
+            windows_sys::Win32::Storage::FileSystem::GetFileInformationByHandle(
+                file.as_raw_handle(),
+                &mut info,
+            )
+        } != 0,
+        "Cannot inspect file identity"
+    );
+    ensure!(
+        info.dwFileAttributes & 0x400 == 0,
+        "Reparse points are not supported"
+    );
+    Ok(info)
+}
+pub fn root(path: &Path) -> Result<PathBuf> {
+    let result = path.canonicalize()?;
+    ensure!(result.is_dir(), "Project root must be a directory");
+    plain(&result)?;
+    Ok(result)
+}
+/// Pin each directory against rename/deletion for the duration of an operation.
+pub fn pin(root: &Path, relative: &str, create: bool) -> Result<(PathBuf, Vec<File>)> {
+    let mut at = root.to_path_buf();
+    let mut handles = Vec::new();
+    let parts: Vec<_> = relative.split('/').collect();
+    ensure!(!parts.is_empty(), "Empty path");
+    for (i, p) in parts.iter().enumerate() {
+        name(p)?;
+        plain(&at)?;
+        let directory = OpenOptions::new()
+            .read(true)
+            .share_mode(3)
+            .custom_flags(0x02200000)
+            .open(&at)?;
+        check_handle(&directory)?;
+        handles.push(directory);
+        at.push(p);
+        if i + 1 < parts.len() && create && !at.exists() {
+            fs::create_dir(&at)?;
+        }
+    }
+    if at.exists() {
+        plain(&at)?;
+    }
+    Ok((at, handles))
+}
+pub fn read(root: &Path, relative: &str, limit: usize) -> Result<Option<String>> {
+    let (path, _pins) = pin(root, relative, false)?;
+    let mut file = match OpenOptions::new()
+        .read(true)
+        .share_mode(3)
+        .custom_flags(0x00200000)
+        .open(path)
+    {
+        Ok(f) => f,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(e.into()),
+    };
+    check_handle(&file)?;
+    let mut bytes = Vec::new();
+    (&mut file)
+        .take((limit + 1) as u64)
+        .read_to_end(&mut bytes)?;
+    ensure!(bytes.len() <= limit, "File exceeds size limit");
+    Ok(Some(String::from_utf8(bytes)?))
+}
+pub fn cas(root: &Path, relative: &str, expected: Option<&str>, content: &str) -> Result<()> {
+    source(content)?;
+    let (path, _pins) = pin(root, relative, true)?;
+    let mut options = OpenOptions::new();
+    options
+        .read(true)
+        .write(true)
+        .share_mode(0)
+        .custom_flags(0x00200000);
+    if expected.is_none() {
+        options.create_new(true);
+    }
+    let mut f = options.open(&path)?;
+    let info = check_handle(&f)?;
+    ensure!(
+        info.nNumberOfLinks == 1,
+        "Hard-linked source files cannot be written"
+    );
+    let mut previous = String::new();
+    (&mut f)
+        .take((MAX_SOURCE + 1) as u64)
+        .read_to_string(&mut previous)?;
+    ensure!(
+        expected.is_none_or(|e| previous == e),
+        "Local file changed since review: {relative}"
+    );
+    f.seek(SeekFrom::Start(0))?;
+    f.write_all(content.as_bytes())?;
+    f.set_len(content.len() as u64)?;
+    f.sync_all()?;
+    Ok(())
+}
+pub fn json_write(root: &Path, relative: &str, value: &Value) -> Result<()> {
+    let (path, _pins) = pin(root, relative, true)?;
+    let mut temp = tempfile::NamedTempFile::new_in(path.parent().unwrap())?;
+    serde_json::to_writer_pretty(&mut temp, value)?;
+    temp.flush()?;
+    temp.as_file().sync_all()?;
+    temp.persist(&path)?;
+    Ok(())
+}
+pub fn backup(root: &Path, value: &Value) -> Result<String> {
+    let path = format!(".vojo/backups/{}.json", uuid::Uuid::new_v4());
+    json_write(root, &path, value)?;
+    Ok(path)
+}
+pub fn local_file(root: &Path, path: &str, class: &str) -> Result<String> {
+    native_path(path)?;
+    let (head, tail) = path.split_once('/').unwrap();
+    let aliases: Vec<_> = fs::read_dir(root)?
+        .filter_map(Result::ok)
+        .filter(|e| service(&e.file_name().to_string_lossy()) == Some(head))
+        .collect();
+    ensure!(aliases.len() <= 1, "Ambiguous service folders");
+    let folder = aliases
+        .first()
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .unwrap_or(head.to_owned());
+    let suffix = match class {
+        "Script" => ".server.luau",
+        "LocalScript" => ".client.luau",
+        "ModuleScript" => ".luau",
+        _ => anyhow::bail!("Unsupported script class"),
+    };
+    let unsuffixed = root.join(&folder).join(tail);
+    ensure!(
+        !unsuffixed.is_dir(),
+        "A local directory already occupies the script path: {path}"
+    );
+    Ok(format!("{folder}/{tail}{suffix}"))
+}
+pub fn scan(root: &Path) -> Result<Vec<Value>> {
+    fn walk(
+        root: &Path,
+        folder: &Path,
+        prefix: &str,
+        out: &mut Vec<Value>,
+        total: &mut usize,
+    ) -> Result<()> {
+        plain(folder)?;
+        for entry in fs::read_dir(folder)? {
+            let e = entry?;
+            let n = e.file_name().to_string_lossy().into_owned();
+            let meta = e.file_type()?;
+            if meta.is_dir() {
+                name(&n)?;
+                walk(root, &e.path(), &format!("{prefix}/{n}"), out, total)?;
+                continue;
+            }
+            let lower = n.to_ascii_lowercase();
+            let suffix = [
+                (".server.luau", "Script"),
+                (".server.lua", "Script"),
+                (".client.luau", "LocalScript"),
+                (".client.lua", "LocalScript"),
+                (".luau", "ModuleScript"),
+                (".lua", "ModuleScript"),
+            ]
+            .into_iter()
+            .find(|(s, _)| lower.ends_with(s));
+            if let Some((suffix, class)) = suffix {
+                let stem = &n[..n.len() - suffix.len()];
+                name(stem)?;
+                ensure!(
+                    !folder.join(stem).is_dir(),
+                    "A folder and script share the same Studio path: {prefix}/{stem}"
+                );
+                let file = e
+                    .path()
+                    .strip_prefix(root)?
+                    .to_string_lossy()
+                    .replace('\\', "/");
+                let text = read(root, &file, MAX_SOURCE)?
+                    .ok_or_else(|| anyhow::anyhow!("File changed during scan"))?;
+                *total += text.len();
+                ensure!(*total <= 64 * MAX_SOURCE, "Project snapshot exceeds 64 MiB");
+                out.push(json!({"file":file,"path":format!("{prefix}/{stem}"),"class_name":class,"source":text}));
+            } else if meta.is_symlink() {
+                anyhow::bail!("Links are not supported in mapped folders");
+            }
+        }
+        Ok(())
+    }
+    let mut out = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    let mut total = 0;
+    for entry in fs::read_dir(root)? {
+        let e = entry?;
+        if let Some(s) = service(&e.file_name().to_string_lossy()) {
+            ensure!(seen.insert(s), "Multiple folders map to {s}");
+            walk(root, &e.path(), s, &mut out, &mut total)?;
+        }
+    }
+    out.sort_by(|a, b| a["path"].as_str().cmp(&b["path"].as_str()));
+    ensure!(
+        out.iter()
+            .map(|r| r["source"].as_str().unwrap().len())
+            .sum::<usize>()
+            <= 64 * MAX_SOURCE,
+        "Project snapshot exceeds 64 MiB"
+    );
+    Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn windows_names_and_traversal_are_rejected() {
+        for n in [
+            "",
+            ".",
+            "..",
+            "x:",
+            "CON",
+            "con.txt",
+            "com1",
+            "lpt9",
+            "trailing.",
+            "trailing ",
+            "a/b",
+            "a\\b",
+            "a\0b",
+        ] {
+            assert!(name(n).is_err(), "{n}");
+        }
+        for n in ["Config", "cöm1", "company", "server.client"] {
+            name(n).unwrap();
+        }
+    }
+    #[test]
+    fn cas_preserves_concurrent_edits() {
+        let dir = tempfile::tempdir().unwrap();
+        cas(dir.path(), "ReplicatedStorage/A.luau", None, "one\r\n").unwrap();
+        assert!(cas(dir.path(), "ReplicatedStorage/A.luau", None, "two").is_err());
+        assert!(cas(dir.path(), "ReplicatedStorage/A.luau", Some("stale"), "two").is_err());
+        assert_eq!(
+            read(dir.path(), "ReplicatedStorage/A.luau", MAX_SOURCE)
+                .unwrap()
+                .unwrap(),
+            "one\r\n"
+        );
+        cas(
+            dir.path(),
+            "ReplicatedStorage/A.luau",
+            Some("one\r\n"),
+            "two",
+        )
+        .unwrap();
+    }
+    #[test]
+    fn active_writer_and_hardlinks_are_rejected() {
+        let dir = tempfile::tempdir().unwrap();
+        cas(dir.path(), "A.lua", None, "one").unwrap();
+        let writer = OpenOptions::new()
+            .write(true)
+            .share_mode(0)
+            .open(dir.path().join("A.lua"))
+            .unwrap();
+        assert!(cas(dir.path(), "A.lua", Some("one"), "two").is_err());
+        drop(writer);
+        fs::hard_link(dir.path().join("A.lua"), dir.path().join("B.lua")).unwrap();
+        assert!(cas(dir.path(), "A.lua", Some("one"), "two").is_err());
+        assert_eq!(fs::read_to_string(dir.path().join("A.lua")).unwrap(), "one");
+    }
+    #[test]
+    fn folders_suffixes_utf8_and_limits() {
+        let dir = tempfile::tempdir().unwrap();
+        for (path, class) in [
+            ("replicated storage/Nested/A.lua", "ModuleScript"),
+            ("starterplayerscripts/A.client.luau", "LocalScript"),
+            ("ServerScriptService/A.server.lua", "Script"),
+        ] {
+            cas(dir.path(), path, None, "-- ✓\r\n").unwrap();
+            let row = scan(dir.path())
+                .unwrap()
+                .into_iter()
+                .find(|r| r["file"] == path)
+                .unwrap();
+            assert_eq!(row["class_name"], class);
+            assert_eq!(row["source"], "-- ✓\r\n");
+        }
+        assert!(cas(dir.path(), "huge.lua", None, &"a".repeat(MAX_SOURCE + 1)).is_err());
+        fs::write(dir.path().join("replicated storage/invalid.lua"), [255]).unwrap();
+        assert!(scan(dir.path()).is_err());
+    }
+    #[test]
+    fn json_checkpoint_replaces_and_survives_reopen() {
+        let dir = tempfile::tempdir().unwrap();
+        json_write(dir.path(), ".vojo/baseline.json", &json!({"a":1})).unwrap();
+        json_write(dir.path(), ".vojo/baseline.json", &json!({"a":2})).unwrap();
+        assert_eq!(
+            serde_json::from_str::<Value>(
+                &read(dir.path(), ".vojo/baseline.json", 100)
+                    .unwrap()
+                    .unwrap()
+            )
+            .unwrap()["a"],
+            2
+        );
+    }
+}

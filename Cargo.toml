@@ -1,0 +1,30 @@
+[package]
+name = "vojo"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.88"
+description = "Local two-way script sync and MCP for Vortex Studio"
+license = "MIT"
+repository = "https://github.com/ripgrim/vojo"
+readme = false
+
+[dependencies]
+anyhow = "1.0"
+clap = { version = "4.5", features = ["derive"] }
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+sha2 = "0.10"
+sysinfo = "0.37"
+tokio = { version = "1", features = ["full"] }
+tokio-util = "0.7"
+rmcp = { version = "=3.12.0", features = ["transport-io", "transport-streamable-http-server"] }
+axum = "0.8"
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
+uuid = { version = "1", features = ["v4"] }
+tempfile = "3"
+windows-sys = { version = "0.61", features = ["Win32_Storage_FileSystem", "Win32_Foundation", "Win32_Security", "Win32_Security_Authorization"] }
+
+[profile.release]
+lto = "thin"
+strip = true
+

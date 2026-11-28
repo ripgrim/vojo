@@ -1,0 +1,25 @@
+src/main.rs
+  s_6d3d21d260996b::t_03a94578f3b6ff 3,27-28,62,68,70,77,89-95
+  s_6d3d21d260996b::t_88dbd0f616466f 96-100
+Cargo.toml
+  s_6d3d21d260996b::t_03a94578f3b6ff 25
+src/launch.rs
+  s_6d3d21d260996b::t_03a94578f3b6ff 1-53
+  s_6d3d21d260996b::t_0b82605cda6332 54-138
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "7fd03a7877ab11340d9308bbb959ee0997c66f71",
+  "prompts": {},
+  "sessions": {
+    "s_6d3d21d260996b": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a21ffe-0df4-7d13-9238-19999c559b59",
+        "model": "gpt-6-astra"
+      },
+      "human_author": "grim <75869731+ripgrim@users.noreply.github.com>"
+    }
+  }
+}

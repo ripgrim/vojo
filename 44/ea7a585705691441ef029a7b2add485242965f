@@ -1,0 +1,67 @@
+src/server.rs
+  s_6d3d21d260996b::t_4f8dfb1b8674c6 338-507
+  s_6d3d21d260996b::t_19f56c55e5cefd 335-337
+  s_6d3d21d260996b::t_b8e0288474041c 508-510
+src/engine.rs
+  s_6d3d21d260996b::t_4f8dfb1b8674c6 384-530
+  s_6d3d21d260996b::t_f4eea070695eb7 381-383
+  s_6d3d21d260996b::t_6fb01300b4fa16 531-533
+.cargo/config.toml
+  s_126ddcdda98942::t_7b56d4137209d6 1-2
+.gitignore
+  s_6d3d21d260996b::t_a175feb63150ea 1-8
+Cargo.lock
+  s_6d3d21d260996b::t_09508314a5e327 1-2315
+Cargo.toml
+  s_6d3d21d260996b::t_87dadb3c577c3b 1-30
+THIRD-PARTY-NOTICES
+  s_6d3d21d260996b::t_e06d3004734f64 1-4
+agents/agent.js
+  s_6d3d21d260996b::t_feddf43b60d94d 1-189
+agents/instance-agent.js
+  s_6d3d21d260996b::t_1cef60d8a94a47 1-170
+agents/output-agent.js
+  s_6d3d21d260996b::t_532ac212d8d41c 1-53
+build.rs
+  s_6d3d21d260996b::t_47141acd3e1ae3 1-22
+licenses/Frida-wxWindows.txt
+  s_6d3d21d260996b::t_7d3e75e53fc753 1-50
+licenses/LGPL-2.0.txt
+  s_6d3d21d260996b::t_e470bf3f230864 1-480
+scripts/test-live.ps1
+  s_6d3d21d260996b::t_a481ea1c35ef4c 1-83
+src/files.rs
+  s_6d3d21d260996b::t_e4f175e25c8fce 1-373
+src/main.rs
+  s_126ddcdda98942::t_68a82ca127cc24 1-125
+src/native.rs
+  s_6d3d21d260996b::t_6400e12b8d0d43 1-261
+src/reconcile.rs
+  s_6d3d21d260996b::t_3e2e0b48609023 1-153
+tests/server.rs
+  s_6d3d21d260996b::t_c98751a41e2e14 1-170
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "44ea7a585705691441ef029a7b2add485242965f",
+  "prompts": {},
+  "sessions": {
+    "s_126ddcdda98942": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "c3dc96ee-4f98-406c-bf2b-1bfe825aaee4",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "grim <75869731+ripgrim@users.noreply.github.com>"
+    },
+    "s_6d3d21d260996b": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a21ffe-0df4-7d13-9238-19999c559b59",
+        "model": "gpt-6-astra"
+      },
+      "human_author": "grim <75869731+ripgrim@users.noreply.github.com>"
+    }
+  }
+}

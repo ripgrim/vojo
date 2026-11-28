@@ -1,5 +1,6 @@
 mod engine;
 mod files;
+mod launch;
 mod native;
 mod reconcile;
 mod server;
@@ -23,6 +24,8 @@ enum Command {
         pid: Option<u32>,
         #[arg(long)]
         background: bool,
+        #[arg(long, hide = true, conflicts_with = "background")]
+        server_child: bool,
     },
     /// Show the running server's connection and synchronization state.
     Status {
@@ -56,36 +59,22 @@ async fn main() -> Result<()> {
             root,
             pid,
             background,
+            server_child,
         } => {
             let root = files::root(&root)?;
             if background {
-                use std::os::windows::process::CommandExt;
                 let dir = server::state_dir(&root)?;
                 std::fs::create_dir_all(&dir)?;
-                let log = std::fs::OpenOptions::new()
-                    .create(true)
-                    .append(true)
-                    .open(dir.join("server.log"))?;
-                let mut command = std::process::Command::new(std::env::current_exe()?);
-                command.arg("serve").arg("--root").arg(&root);
-                if let Some(pid) = pid {
-                    command.arg("--pid").arg(pid.to_string());
-                }
-                let mut child = command
-                    .stdin(std::process::Stdio::null())
-                    .stdout(std::process::Stdio::null())
-                    .stderr(log)
-                    .creation_flags(0x08000000 | 0x00000200)
-                    .spawn()?;
+                let child = launch::spawn(&root, pid)?;
                 for _ in 0..120 {
-                    if let Some(status) = child.try_wait()? {
+                    if let Some(status) = child.exit_code()? {
                         anyhow::bail!(
                             "Server exited ({status}); inspect {}",
                             dir.join("server.log").display()
                         );
                     }
                     if let Ok(ep) = server::endpoint(&root)
-                        && ep.pid == child.id()
+                        && ep.pid == child.pid
                     {
                         println!(
                             "{}",
@@ -97,6 +86,18 @@ async fn main() -> Result<()> {
                 }
                 anyhow::bail!("Server is still starting; check vojo status and server.log");
             } else {
+                let _log = if server_child {
+                    let dir = server::state_dir(&root)?;
+                    std::fs::create_dir_all(&dir)?;
+                    let file = std::fs::OpenOptions::new()
+                        .create(true)
+                        .append(true)
+                        .open(dir.join("server.log"))?;
+                    launch::redirect_stderr(&file)?;
+                    Some(file)
+                } else {
+                    None
+                };
                 server::serve(root, pid).await?;
             }
         }

@@ -57,9 +57,11 @@ let propertyReadJob=null;
 function scopedPropertyRead(activeContext){
  const j=propertyReadJob;if(!j||j.ran||j.thread!==Process.getCurrentThreadId())return;j.ran=true;
  try{
+  if(j.probeFailures){j.result=probeNativeFailures(activeContext,j.handle,j.entry);return;}
   const resolved=Memory.alloc(56);resolveInstanceNative(resolved,activeContext,uint64(j.entry.id));
   try{
    if(resolved.readS64().toString()!=='-1')throw new Error('Instance resolution failed');
+   if(j.describe){j.result=describeResolved(resolved,j.entry);return;}
    j.result={};for(const key of j.names){
     const out=Memory.alloc(64),bytes=Memory.allocUtf8String(key);
     getPropertyNative(out,resolved.add(8),bytes,uint64(key.length));
@@ -86,6 +88,81 @@ function currentInstance(handle,id,ctx){
  instanceId(id);if(ctx!==context)throw new Error('Studio context changed; reconnect');
  const entry=readTree(handle,true).find(n=>n.id===id);if(!entry)throw new Error('Instance is no longer present');return entry;
 }
+// Probe-only, scoped reads of the descriptors actually selected by Studio.
+// This copies metadata; it never calls a factory or a guessed callback.
+const descriptorRangeCache=new Map();
+function describeResolved(resolved,entry){
+ const module=Process.mainModule;
+ const rva=(p,executable=false)=>{
+  if(p.isNull()||p.compare(module.base)<0||p.compare(module.base.add(module.size))>=0)throw new Error('Descriptor pointer outside Studio module');
+  const page=p.toString().slice(0,-3);
+  let range=descriptorRangeCache.get(page);
+  if(!range){range=Process.findRangeByAddress(p);if(range)descriptorRangeCache.set(page,range);}
+  if(!range||!range.protection.includes('r')||(executable&&!range.protection.includes('x')))throw new Error('Invalid descriptor pointer permissions');
+  return p.sub(module.base).toUInt32();
+ };
+ const text=(p,n)=>{if(n<1||n>256)throw new Error('Invalid descriptor name length');rva(p);rva(p.add(n-1));return p.readUtf8String(n);};
+ const allocation=resolved.add(8).readPointer(),vtable=resolved.add(16).readPointer();rva(vtable);rva(vtable.add(23));
+ const alignment=vtable.add(16).readU64().toNumber(),size=vtable.add(8).readU64().toNumber();
+ if(alignment<1||alignment>4096||(alignment&(alignment-1))!==0||size>1048576)throw new Error('Unsupported Rc vtable metadata');
+ const bodyOffset=(alignment-1)&~15;
+ const descriptor=allocation.add(bodyOffset+0x80).readPointer();rva(descriptor);rva(descriptor.add(0x72));
+ const klass=text(descriptor.readPointer(),descriptor.add(8).readU64().toNumber());
+ if(klass!==entry.class_name)throw new Error('Resolved descriptor class mismatch');
+ const rows=descriptor.add(0x30).readPointer(),count=descriptor.add(0x38).readU64().toNumber();
+ if(count>512)throw new Error('Descriptor has too many properties');
+ const wanted=new Set(['Name','Parent',...Object.keys(classProperties[klass]||{})]);
+ const properties={};
+ for(let i=count-1;i>=0;i--){
+  const row=rows.add(i*128);rva(row);rva(row.add(127));
+  if(row.add(0x72).readU8()!==0)continue;
+  const name=text(row.add(0x40).readPointer(),row.add(0x48).readU64().toNumber());
+  if(!wanted.has(name)||Object.prototype.hasOwnProperty.call(properties,name))continue;
+  const getter=row.add(0x10).readPointer(),setter=row.add(0x18).readPointer();
+  properties[name]={row:rva(row),getter:getter.isNull()?null:rva(getter,true),setter:setter.isNull()?null:rva(setter,true),flags:row.add(0x28).readU8()};
+ }
+ for(const name of wanted)if(!Object.prototype.hasOwnProperty.call(properties,name))throw new Error('Missing selected descriptor: '+klass+'.'+name);
+ const destructor=vtable.readPointer();
+ const ancestry=[],seen=new Set();let current=descriptor;
+ for(let depth=0;;depth++){
+  const address=rva(current);rva(current.add(0x72));
+  if(depth>=32||seen.has(address))throw new Error('Invalid descriptor ancestry');seen.add(address);
+  const parent=current.add(0x40).readPointer(),hook=current.add(0x58).readPointer();
+  const item={class_name:text(current.readPointer(),current.add(8).readU64().toNumber()),descriptor:address,
+   parent_getter:parent.isNull()?null:rva(parent,true),destruction_hook:hook.isNull()?null:rva(hook,true)};
+  ancestry.push(item);if(parent.isNull())break;
+  rva(parent.add(7),true);const bytes=new Uint8Array(parent.readByteArray(8));
+  if(bytes[0]!==0x48||(bytes[1]!==0x8d&&bytes[1]!==0x8b)||bytes[2]!==5||bytes[7]!==0xc3)throw new Error('Unverified parent descriptor getter');
+  const target=parent.add(7+parent.add(3).readS32());rva(target);
+  if(bytes[1]===0x8b){rva(target.add(7));item.parent_slot=rva(target);current=target.readPointer();}
+  else current=target;
+ }
+ let sourceCast=null;
+ if(scriptClasses.includes(klass)){
+  rva(vtable.add(0x27));const callback=vtable.add(0x20).readPointer();rva(callback,true);rva(callback.add(122),true);
+  const instruction=callback.add(0x60),bytes=new Uint8Array(instruction.readByteArray(8));
+  if(bytes[0]!==0x48||bytes[1]!==0x8d||bytes[2]!==0x15||bytes[7]!==0xc3)throw new Error('Unverified source cast return');
+  const castTable=instruction.add(7+instruction.add(3).readS32());rva(castTable);rva(castTable.add(31));
+  const castDrop=castTable.readPointer(),typeId=castTable.add(24).readPointer();
+  sourceCast={callback:rva(callback,true),vtable:rva(castTable),size:castTable.add(8).readU64().toNumber(),alignment:castTable.add(16).readU64().toNumber(),
+   destructor:castDrop.isNull()?null:rva(castDrop,true),type_id_callback:rva(typeId,true)};
+ }
+ return{class_name:klass,descriptor:rva(descriptor),creatable:descriptor.add(0x72).readU8(),factory:rva(descriptor.add(0x68).readPointer(),true),
+  instance_vtable:{rva:rva(vtable),size,alignment,destructor:destructor.isNull()?null:rva(destructor,true)},properties,ancestry,source_cast:sourceCast};
+}
+rpc.exports.describe=()=>enqueue(handle=>{
+ if(!VOJO_PROBE)throw new Error('Descriptor capture is available only in a disposable probe');
+ const classes=new Set([...Object.keys(classProperties),...scriptClasses]),found={};
+ for(const entry of readTree(handle,true)){
+  if(!classes.has(entry.class_name)||Object.prototype.hasOwnProperty.call(found,entry.class_name))continue;
+  send({probe_step:entry.class_name});
+  const j={entry,describe:true,ran:false,thread:Process.getCurrentThreadId()};propertyReadJob=j;
+  try{readTree(handle,true);}finally{propertyReadJob=null;}
+  if(j.error)throw j.error;if(!j.ran)throw new Error('Descriptor context unavailable');found[entry.class_name]=j.result;
+ }
+ for(const klass of classes)if(!found[klass])throw new Error('Probe instance missing for '+klass);
+ return found;
+});
 function sameIdentity(a,b){return ['id','name','path','class_name','parent_id'].every(k=>a[k]===b[k]);}
 function sameValue(a,b,tolerant=false){
  if(typeof a==='number'&&typeof b==='number')return tolerant?Math.abs(a-b)<=1e-5*Math.max(1,Math.abs(a),Math.abs(b)):a===b;
@@ -138,6 +215,40 @@ function applyProperties(handle,dirty,entry,updates,names){
  return{complete:!error,changed:applied.length>0,applied,instance:record,...(error?{partial:applied.length>0,error}:{})};
 }
 rpc.exports.schema=()=>instanceSchema;
+function probeNativeFailures(activeContext,handle,entry){
+ const guarded=size=>{
+  const allocation=Memory.alloc(size+32),pointer=allocation.add(16);
+  allocation.writeByteArray(new Uint8Array(size+32).fill(0xa5));pointer.writeByteArray(new Uint8Array(size));
+  return{allocation,pointer,check(){for(const p of [allocation,pointer.add(size)])if(new Uint8Array(p.readByteArray(16)).some(b=>b!==0xa5))throw new Error('Native result buffer overrun');}};
+ };
+ const checks={};
+ const missing=guarded(56);resolveInstanceNative(missing.pointer,activeContext,uint64('18446744073709551615'));missing.check();
+ try{if(missing.pointer.readS64().toString()==='-1')throw new Error('Missing instance unexpectedly resolved');checks.resolution_rejected=true;}finally{dropResolvedNative(missing.pointer);missing.check();}
+ const resolved=guarded(56);resolveInstanceNative(resolved.pointer,activeContext,uint64(entry.id));resolved.check();
+ try{
+  if(resolved.pointer.readS64().toString()!=='-1')throw new Error('Probe instance resolution failed');
+  const key='VojoMissingProperty_CompatibilityProbe',keyBytes=Memory.allocUtf8String(key),out=guarded(64);
+  getPropertyNative(out.pointer,resolved.pointer.add(8),keyBytes,uint64(key.length));out.check();
+  try{if(out.pointer.readU64().toString()==='0')throw new Error('Missing property unexpectedly resolved');checks.property_read_rejected=true;}finally{dropPropertyNative(out.pointer);out.check();}
+  const written=guarded(64),target=Memory.alloc(8),keyString=Memory.alloc(24),value=Memory.alloc(48),closure=Memory.alloc(24),text=Memory.allocUtf8String('borrowed probe value');
+  target.writeU64(uint64(entry.id));keyString.writeU64(0);keyString.add(8).writePointer(keyBytes);keyString.add(16).writeU64(key.length);
+  value.writeU8(2);value.add(8).writeU64(0);value.add(16).writePointer(text);value.add(24).writeU64(20);
+  closure.writePointer(target);closure.add(8).writePointer(keyString);closure.add(16).writePointer(value);
+  setPropertyNative(written.pointer,handle.readPointer(),closure);written.check();
+  try{if(written.pointer.readU64().toString()==='0')throw new Error('Missing property unexpectedly accepted');checks.property_write_rejected=true;}finally{dropPropertyNative(written.pointer);written.check();}
+ }finally{dropResolvedNative(resolved.pointer);resolved.check();}
+ const created=guarded(56);
+ try{createNode(handle,entry.parent_id,'VojoMissingClass_CompatibilityProbe','RejectedProbe',created);throw new Error('Missing class unexpectedly created');}
+ catch(error){if(!String(error).includes('Studio creation failed (native variant'))throw error;checks.creation_rejected=true;}
+ created.check();checks.canaries_intact=true;return checks;
+}
+rpc.exports.probe_failures=id=>enqueue(handle=>{
+ if(!VOJO_PROBE)throw new Error('Native rejection tests require an owned probe');
+ const entry=readTree(handle,true).find(row=>row.id===id);if(!entry)throw new Error('Missing disposable probe instance');
+ const job={probeFailures:true,handle,entry,ran:false,thread:Process.getCurrentThreadId()};propertyReadJob=job;
+ try{readTree(handle,true);}finally{propertyReadJob=null;}
+ if(job.error)throw job.error;if(!job.ran)throw new Error('Native rejection context unavailable');return job.result;
+});
 rpc.exports.instances=()=>enqueue(handle=>({context,instances:readTree(handle,true)}));
 rpc.exports.properties=(id,ctx,names)=>enqueue(handle=>propertyRecord(handle,currentInstance(handle,id,ctx),names));
 rpc.exports.editProperties=(id,ctx,expected,updates)=>enqueue((handle,errors,dirty)=>{

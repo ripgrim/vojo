@@ -16,7 +16,7 @@ const queue=[];
 let frame=0, context=null;
 function contextKey(handle) {return handle.readPointer().toString();}
 function markDirty(dirty){dirty.add(24).writeU8(1);dirty.add(8).writeU64(dirty.add(8).readU64().add(1));}
-function createNode(handle,parent,className,name){
+function createNode(handle,parent,className,name,probeGuard=null){
  const keep=[],allocations=[];borrowed.add(keep);let consumed=false;
  const own=(text,at)=>{
   const length=unescape(encodeURIComponent(text)).length,capacity=Math.max(1,length);
@@ -30,16 +30,18 @@ function createNode(handle,parent,className,name){
   const vector=allocateNative(ptr(0),8,uint64(80));
   if(vector.isNull())throw new Error('Native allocation failed');
   allocations.push(vector);own('Name',vector);vector.add(32).writeU8(2);own(name,vector.add(40));
-  const closure=Memory.alloc(40),parentId=Memory.alloc(8),klass=Memory.alloc(24),out=Memory.alloc(56),classBuffer=Memory.allocUtf8String(className);
+  const closure=Memory.alloc(40),parentId=Memory.alloc(8),klass=Memory.alloc(24),out=probeGuard?probeGuard.pointer:Memory.alloc(56),classBuffer=Memory.allocUtf8String(className);
   keep.push(closure,parentId,klass,out,classBuffer);
   parentId.writeU64(uint64(parent));klass.writeU64(0);klass.add(8).writePointer(classBuffer);klass.add(16).writeU64(className.length);
   closure.writeU64(1);closure.add(8).writePointer(vector);closure.add(16).writeU64(1);closure.add(24).writePointer(parentId);closure.add(32).writePointer(klass);
   consumed=true;createNative(out,handle.readPointer(),closure);
+  if(probeGuard)probeGuard.check();
   const tag=out.readS64().toString();
   if(tag!=='-1'){dropResult(out);throw new Error('Studio creation failed (native variant '+tag+')');}
   return out.add(8).readU64().toString();
  }finally{
   if(!consumed){const heap=getHeap();allocations.forEach(p=>freeNative(heap,0,p));}
+  if(probeGuard)probeGuard.check();
   borrowed.delete(keep);
  }
 }

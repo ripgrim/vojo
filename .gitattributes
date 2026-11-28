@@ -2,6 +2,8 @@
 *.rs text eol=lf
 *.js text eol=lf
 *.toml text eol=lf
+*.json text eol=lf
+Cargo.lock text eol=lf
 *.yml text eol=lf
 *.ps1 text eol=lf
 *.vrtx binary

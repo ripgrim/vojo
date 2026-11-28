@@ -1,5 +1,5 @@
 //! Minimal Frida Core 17.11.0 ABI. All handles and calls stay on one owner thread.
-use anyhow::{Result, bail, ensure};
+use anyhow::{Context, Result, bail, ensure};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::{
@@ -65,7 +65,7 @@ pub fn processes() -> Value {
     let system = sysinfo::System::new_all();
     json!(system.processes().iter().filter(|(_, p)| p.name().eq_ignore_ascii_case("VortexStudio.exe")).map(|(id,p)| json!({"pid":id.as_u32(), "exe":p.exe(), "name":p.name().to_string_lossy(), "started":p.start_time()})).collect::<Vec<_>>())
 }
-fn identity(pid: u32) -> Result<(std::path::PathBuf, u64)> {
+pub(crate) fn identity(pid: u32) -> Result<(std::path::PathBuf, u64)> {
     let system = sysinfo::System::new_all();
     let p = system
         .process(sysinfo::Pid::from_u32(pid))
@@ -114,14 +114,45 @@ pub struct Bridge {
     serial: u64,
     pub context: Option<String>,
     failed: bool,
+    probe: bool,
 }
 impl Bridge {
     pub fn attach(pid: u32) -> Result<Self> {
+        Self::attach_mode(pid, None)
+    }
+    pub(crate) fn attach_for_probe(
+        pid: u32,
+        verified: &crate::compatibility::probe::ProbeCandidate,
+    ) -> Result<Self> {
+        Self::attach_mode(pid, Some(verified))
+    }
+    fn attach_mode(
+        pid: u32,
+        guards: Option<&crate::compatibility::probe::ProbeCandidate>,
+    ) -> Result<Self> {
         let before = identity(pid)?;
-        let verified = crate::compatibility::verify(&before.0)?;
+        let original = if guards.is_none() {
+            Some(crate::compatibility::verify(&before.0)?)
+        } else {
+            None
+        };
+        let verified = guards
+            .map(|g| &**g)
+            .or(original.as_ref())
+            .context("Missing attachment contract")?;
+        let probe = guards.is_some();
+        let mut profile = verified.summary();
+        if probe {
+            ensure!(
+                hash(crate::compatibility::read_image(&before.0)?) == verified.file_sha256,
+                "Probe candidate does not match owned Studio executable"
+            );
+            profile["verified"] = json!(false);
+            profile["stage"] = json!("owned_disposable_probe");
+        }
         let (tx, rx) = mpsc::channel();
         let mut b = Self {
-            compatibility: verified.summary(),
+            compatibility: profile.clone(),
             manager: null_mut(),
             device: null_mut(),
             session: null_mut(),
@@ -132,6 +163,7 @@ impl Bridge {
             serial: 0,
             context: None,
             failed: false,
+            probe,
         };
         unsafe {
             frida_init();
@@ -146,16 +178,20 @@ impl Bridge {
             );
             check(error)?;
             b.session = frida_device_attach_sync(b.device, pid, null_mut(), null_mut(), &mut error);
-            check(error)?;
+            check(error).context("Frida could not attach to Studio")?;
             let source = CString::new(format!(
-                "const VOJO_BINDINGS={};\nconst VOJO_MODULE_PATH={};\nconst VOJO_PROFILE={};\n{}\n{}\n{}\n{}",
+                "const VOJO_BINDINGS={};\nconst VOJO_MODULE_PATH={};\nconst VOJO_PROFILE={};\nconst VOJO_PROBE={};\nconst VOJO_LOCATORS={};\nconst VOJO_EXPECTED_REGISTRY={};\n{}\n{}\n{}\n{}\n{}",
                 serde_json::to_string(&verified.bindings)?,
                 serde_json::to_string(&before.0)?,
-                verified.summary(),
+                profile,
+                probe,
+                serde_json::to_string(&verified.locators)?,
+                serde_json::to_string(&verified.expected_registry)?,
                 include_str!("../agents/verify-bindings.js"),
                 include_str!("../agents/agent.js"),
                 include_str!("../agents/instance-agent.js"),
-                include_str!("../agents/output-agent.js")
+                include_str!("../agents/output-agent.js"),
+                include_str!("../agents/registry-agent.js")
             ))?;
             b.script = frida_session_create_script_sync(
                 b.session,
@@ -164,7 +200,7 @@ impl Bridge {
                 null_mut(),
                 &mut error,
             );
-            check(error)?;
+            check(error).context("Frida could not compile the native guards and bridge")?;
             b.signal = g_signal_connect_data(
                 b.script,
                 c"message".as_ptr(),
@@ -177,7 +213,7 @@ impl Bridge {
                 0,
             );
             frida_script_load_sync(b.script, null_mut(), &mut error);
-            check(error)?;
+            check(error).context("Frida could not load the native guards and bridge")?;
         }
         let status = b.call("status", json!([]))?;
         ensure!(
@@ -189,6 +225,9 @@ impl Bridge {
             identity(pid)? == before,
             "Studio process changed while attaching"
         );
+        if !probe {
+            b.call("verify_registry", json!([]))?;
+        }
         // Exercise the read-only hierarchy/source path before exposing a connection.
         b.call("snapshot", json!([]))?;
         Ok(b)
@@ -202,7 +241,20 @@ impl Bridge {
         let request =
             CString::new(json!(["frida:rpc", self.serial, "call", method, args]).to_string())?;
         unsafe { frida_script_post(self.script, request.as_ptr(), null_mut()) };
-        let deadline = Instant::now() + Duration::from_secs(8);
+        let deadline = Instant::now()
+            + Duration::from_secs(
+                if method == "verify_registry"
+                    || (self.probe
+                        && matches!(
+                            method,
+                            "describe" | "describe_registry" | "probe_failures" | "output_probe"
+                        ))
+                {
+                    30
+                } else {
+                    8
+                },
+            );
         loop {
             while unsafe { g_main_context_iteration(null_mut(), 0) } != 0 {}
             while let Ok(raw) = self.receiver.try_recv() {
@@ -214,6 +266,12 @@ impl Bridge {
                     continue;
                 }
                 let p = &msg["payload"];
+                if self.probe
+                    && let Some(step) = p.get("probe_step").and_then(Value::as_str)
+                {
+                    eprintln!("Checking reflected callbacks for {step}");
+                    continue;
+                }
                 if p[0] != "frida:rpc" || p[1] != self.serial {
                     continue;
                 }
@@ -232,7 +290,9 @@ impl Bridge {
             }
             if Instant::now() >= deadline {
                 self.failed = true;
-                bail!("Native RPC timed out; reconnect and inspect current state before retrying");
+                bail!(
+                    "Native RPC {method} timed out; reconnect and inspect current state before retrying"
+                );
             }
             std::thread::sleep(Duration::from_millis(5));
         }

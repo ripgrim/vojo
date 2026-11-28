@@ -1,7 +1,21 @@
-//! Discover bindings in the PE file before Frida attaches. Pattern matches alone
-//! never authorize native calls: the complete mapped code/data contract must match.
-use anyhow::{Context, Result, bail, ensure};
+//! Discover and verify the bridge ABI before attaching to a user project.
+//! Only a completed disposable proof for the current verifier can authorize it.
+mod boundary;
+pub(crate) mod cache;
+mod candidates;
+mod family;
+mod graph;
+mod imports;
+mod instructions;
+mod owned;
+pub mod probe;
+mod vrtx;
+#[cfg(test)]
+use anyhow::bail;
+use anyhow::{Context, Result, ensure};
+pub use candidates::inspect as inspect_instructions;
 use serde::{Deserialize, Serialize};
+#[cfg(test)]
 use sha2::{Digest, Sha256};
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -10,6 +24,7 @@ use std::{
 
 const LIMIT: usize = 512 * 1024 * 1024;
 #[derive(Deserialize)]
+#[cfg(test)]
 struct Profile {
     schema: u32,
     abi: String,
@@ -17,6 +32,7 @@ struct Profile {
     targets: Vec<Target>,
 }
 #[derive(Deserialize)]
+#[cfg(test)]
 struct Target {
     name: String,
     section: String,
@@ -28,24 +44,27 @@ pub struct Relocation {
     offset: usize,
     target_rva: u64,
 }
-#[derive(Clone, Serialize)]
+#[derive(Clone, Serialize, Deserialize)]
 pub struct Binding {
     pub rva: u32,
     pub pattern: Vec<u8>,
     pub relocations: Vec<Relocation>,
     pub executable: bool,
 }
-#[derive(Serialize)]
+#[derive(Serialize, Deserialize)]
 pub struct Verified {
     pub abi: String,
     pub file_sha256: String,
     pub contract_sha256: String,
     pub bindings: BTreeMap<String, Binding>,
+    pub locators: BTreeMap<String, u32>,
+    pub expected_registry: Option<serde_json::Value>,
 }
 impl Verified {
     pub fn summary(&self) -> serde_json::Value {
         serde_json::json!({"verified":true,"abi":self.abi,"file_sha256":self.file_sha256,
-            "contract_sha256":self.contract_sha256,"offsets":self.bindings.iter().map(|(name,b)| (name,format!("0x{:x}",b.rva))).collect::<BTreeMap<_,_>>()})
+            "contract_sha256":self.contract_sha256,"guard_count":self.bindings.len(),
+            "offsets":self.bindings.iter().filter(|(name,_)|!name.starts_with("abi_")&&!name.contains('/')).map(|(name,b)| (name,format!("0x{:x}",b.rva))).collect::<BTreeMap<_,_>>()})
     }
 }
 
@@ -70,7 +89,9 @@ impl Section {
 }
 struct Pe<'a> {
     bytes: &'a [u8],
+    #[cfg(test)]
     pe: usize,
+    #[cfg(test)]
     opt: usize,
     base: u64,
     sections: Vec<Section>,
@@ -180,7 +201,9 @@ impl<'a> Pe<'a> {
             .collect::<Result<Vec<_>>>()?;
         let mut result = Self {
             bytes,
+            #[cfg(test)]
             pe,
+            #[cfg(test)]
             opt,
             base: u64_at(bytes, opt + 24)?,
             sections,
@@ -248,6 +271,7 @@ impl<'a> Pe<'a> {
             len,
         )
     }
+    #[cfg(test)]
     fn contract(&self) -> Result<String> {
         let mut h = Sha256::new();
         h.update(b"vojo-contract-v1\0");
@@ -307,6 +331,7 @@ impl<'a> Pe<'a> {
     }
 }
 
+#[cfg(test)]
 fn pattern(target: &Target) -> Result<(Vec<u8>, Vec<bool>)> {
     ensure!(
         target.pattern.len().is_multiple_of(2) && (64..=512).contains(&target.pattern.len()),
@@ -330,6 +355,7 @@ fn pattern(target: &Target) -> Result<(Vec<u8>, Vec<bool>)> {
     }
     Ok((bytes, fixed))
 }
+#[cfg(test)]
 fn discover(pe: &Pe, profile: &Profile) -> Result<BTreeMap<String, Binding>> {
     let mut found = BTreeMap::new();
     let mut addresses = BTreeSet::new();
@@ -415,6 +441,7 @@ fn discover(pe: &Pe, profile: &Profile) -> Result<BTreeMap<String, Binding>> {
     }
     Ok(found)
 }
+#[cfg(test)]
 fn verify_profile(bytes: &[u8], profile: &Profile) -> Result<Verified> {
     ensure!(
         profile.schema == 1 && !profile.targets.is_empty(),
@@ -434,9 +461,11 @@ fn verify_profile(bytes: &[u8], profile: &Profile) -> Result<Verified> {
         file_sha256: crate::native::hash(bytes),
         contract_sha256: contract,
         bindings,
+        locators: BTreeMap::new(),
+        expected_registry: None,
     })
 }
-pub fn verify(path: &Path) -> Result<Verified> {
+pub(crate) fn read_image(path: &Path) -> Result<Vec<u8>> {
     let file = std::fs::File::open(path)?;
     ensure!(
         file.metadata()?.len() <= LIMIT as u64,
@@ -445,11 +474,12 @@ pub fn verify(path: &Path) -> Result<Verified> {
     use std::io::Read;
     let mut bytes = Vec::new();
     file.take(LIMIT as u64 + 1).read_to_end(&mut bytes)?;
-    let profile: Profile =
-        serde_json::from_str(include_str!("../compatibility/vortex-0.10.1.json"))?;
-    verify_profile(&bytes, &profile).map_err(|error| {
-        anyhow::anyhow!("Studio compatibility verification failed before attachment: {error:#}")
-    })
+    ensure!(bytes.len() <= LIMIT, "Studio executable exceeds 512 MiB");
+    Ok(bytes)
+}
+pub fn verify(path: &Path) -> Result<Verified> {
+    let bytes = read_image(path)?;
+    cache::load(&crate::native::hash(bytes))
 }
 
 #[cfg(test)]
@@ -464,7 +494,7 @@ mod tests {
     fn put64(b: &mut [u8], at: usize, n: u64) {
         b[at..at + 8].copy_from_slice(&n.to_le_bytes());
     }
-    fn fixture() -> (Vec<u8>, Profile) {
+    pub(super) fn fixture() -> (Vec<u8>, Profile) {
         let mut b = vec![0; 0x800];
         b[..2].copy_from_slice(b"MZ");
         put32(&mut b, 0x3c, 0x80);
@@ -630,5 +660,94 @@ mod tests {
             put32(&mut broken, at, value);
             assert!(verify_profile(&broken, &p).is_err());
         }
+    }
+
+    /// Offline proof against a real Studio binary. Never executes or attaches to
+    /// the altered copy. Run with VOJO_PROOF_STUDIO pointing to the reference exe.
+    #[test]
+    #[ignore = "requires a locally installed, verified Studio executable"]
+    fn real_studio_signatures_follow_moved_bytes() {
+        let path = std::env::var_os("VOJO_PROOF_STUDIO").expect("Set VOJO_PROOF_STUDIO");
+        let original = std::fs::read(path).unwrap();
+        let profile: Profile =
+            serde_json::from_str(include_str!("../compatibility/vortex-0.10.1.json")).unwrap();
+        let baseline = verify_profile(&original, &profile).unwrap();
+        let pe = Pe::parse(&original).unwrap();
+        let section = pe.sections.iter().find(|s| s.name() == ".text").unwrap();
+        // Choose destinations at runtime; they are never passed to discover().
+        let seed = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .subsec_nanos();
+        let start = section.size.min(section.raw_size) - 0x20000 + (seed % 128) * 256;
+        let mut changed = original.clone();
+        let mut expected = BTreeMap::new();
+        for (i, (name, binding)) in baseline
+            .bindings
+            .iter()
+            .filter(|(_, b)| b.executable)
+            .enumerate()
+        {
+            assert!(binding.relocations.is_empty());
+            let destination = start + i as u32 * 256;
+            let new_rva = section.rva + destination;
+            for other in baseline.bindings.values() {
+                assert!(new_rva + 128 <= other.rva || new_rva >= other.rva + 128);
+            }
+            let old_raw = (section.raw + binding.rva - section.rva) as usize;
+            let new_raw = (section.raw + destination) as usize;
+            changed[new_raw..new_raw + 128].copy_from_slice(&original[old_raw..old_raw + 128]);
+            changed[old_raw..old_raw + 128].fill(0xcc);
+            expected.insert(name.clone(), new_rva);
+        }
+        assert_eq!(expected.len(), 16);
+        let temp = tempfile::tempdir().unwrap();
+        let copy = temp.path().join("DO-NOT-RUN-moved-Studio.exe");
+        std::fs::write(&copy, &changed).unwrap();
+        let from_disk = std::fs::read(&copy).unwrap();
+        // The production scanner receives only the file and unchanged profile.
+        let found = discover(&Pe::parse(&from_disk).unwrap(), &profile).unwrap();
+        assert_eq!(found.len(), 17);
+        println!("binding | original RVA | discovered RVA");
+        for (name, wanted) in &expected {
+            assert_eq!(found[name].rva, *wanted, "{name}");
+            assert_ne!(found[name].rva, baseline.bindings[name].rva);
+            println!(
+                "{name} | 0x{:x} | 0x{:x}",
+                baseline.bindings[name].rva, found[name].rva
+            );
+        }
+        assert_eq!(
+            found["empty_collapsed_set"].rva,
+            baseline.bindings["empty_collapsed_set"].rva
+        );
+        let error = verify_profile(&from_disk, &profile)
+            .err()
+            .unwrap()
+            .to_string();
+        assert!(error.contains("contract is unverified"));
+        println!(
+            "PASS: all 16 moved function signatures found; data binding unchanged; 17/17 resolved."
+        );
+        println!("PASS: compatibility gate refused the altered executable: {error}");
+
+        let name = "read_source";
+        let moved_raw = (section.raw + expected[name] - section.rva) as usize;
+        let duplicate_raw = (section.raw + start + 16 * 256) as usize;
+        changed.copy_within(moved_raw..moved_raw + 128, duplicate_raw);
+        let error = discover(&Pe::parse(&changed).unwrap(), &profile)
+            .err()
+            .unwrap()
+            .to_string();
+        assert!(error.contains("read_source: expected one signature match, found 2"));
+        println!("PASS: duplicate signature rejected: {error}");
+        changed[duplicate_raw..duplicate_raw + 128].fill(0xcc);
+        changed[moved_raw..moved_raw + 128].fill(0xcc);
+        let error = discover(&Pe::parse(&changed).unwrap(), &profile)
+            .err()
+            .unwrap()
+            .to_string();
+        assert!(error.contains("read_source: expected one signature match, found 0"));
+        println!("PASS: missing signature rejected: {error}");
     }
 }

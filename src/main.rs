@@ -18,9 +18,21 @@ struct Cli {
 }
 #[derive(Subcommand)]
 enum Command {
+    /// Run native behavior and recovery/reopen checks in owned disposable processes.
+    ProbeStudio {
+        executable: std::path::PathBuf,
+        /// Consent to temporary copies of this Studio session, deleted after the test.
+        #[arg(long)]
+        session: std::path::PathBuf,
+        #[arg(long, hide = true)]
+        report: Option<std::path::PathBuf>,
+    },
     /// Verify a Studio executable without starting it or attaching to it.
     CheckStudio {
         executable: std::path::PathBuf,
+        /// Report instruction-aware discovery only; never authorize attachment.
+        #[arg(long)]
+        instructions: bool,
     },
     /// Install this release onto your user PATH. No administrator access required.
     Install,
@@ -80,8 +92,40 @@ enum Command {
 #[tokio::main]
 async fn main() -> Result<()> {
     match Cli::parse().command {
-        Some(Command::CheckStudio { executable }) => {
-            println!("{}", compatibility::verify(&executable)?.summary())
+        Some(Command::ProbeStudio {
+            executable,
+            session,
+            report,
+        }) => {
+            let result = compatibility::probe::run(&executable, &session);
+            if let Some(path) = report {
+                let response = match &result {
+                    Ok(value) => json!({"result":value}),
+                    Err(error) => json!({"error":format!("{error:#}")}),
+                };
+                let file = std::fs::OpenOptions::new()
+                    .write(true)
+                    .create_new(true)
+                    .open(path)?;
+                serde_json::to_writer(&file, &response)?;
+                file.sync_all()?;
+            } else if let Ok(value) = &result {
+                println!("{value}");
+            }
+            result?;
+        }
+        Some(Command::CheckStudio {
+            executable,
+            instructions,
+        }) => {
+            println!(
+                "{}",
+                if instructions {
+                    compatibility::inspect_instructions(&executable)?
+                } else {
+                    compatibility::verify(&executable)?.summary()
+                }
+            )
         }
         Some(Command::Install) => install::install()?,
         None => wizard::start(None, None, false).await?,

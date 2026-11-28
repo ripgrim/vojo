@@ -43,7 +43,7 @@ pub async fn background(root: &Path, pid: Option<u32>) -> Result<Endpoint> {
     let dir = state_dir(root)?;
     fs::create_dir_all(&dir)?;
     let child = crate::launch::spawn(root, pid)?;
-    for _ in 0..120 {
+    for _ in 0..600 {
         if let Some(status) = child.exit_code()? {
             anyhow::bail!(
                 "Server exited ({status}); inspect {}",
@@ -73,7 +73,7 @@ pub async fn running(root: &Path) -> Option<Endpoint> {
         .ok()?;
     response.status().is_success().then_some(ep)
 }
-fn private_dir(path: &Path) -> Result<()> {
+pub(crate) fn private_dir(path: &Path) -> Result<()> {
     fs::create_dir_all(path)?;
     let user = std::process::Command::new("whoami.exe")
         .args(["/user", "/fo", "csv", "/nh"])
@@ -120,6 +120,22 @@ struct Work {
 struct Actor(mpsc::SyncSender<Work>);
 impl Actor {
     async fn call(&self, method: &str, args: Value) -> Result<Value> {
+        if method == "studio_connect" {
+            let current = self.request("sync_status", json!({})).await?;
+            ensure!(
+                current["connected"] != true,
+                "Disconnect the current Studio connection first"
+            );
+            let pid = args["pid"]
+                .as_u64()
+                .filter(|v| *v > 0 && *v <= u32::MAX as u64)
+                .ok_or_else(|| anyhow::anyhow!("pid must be a positive u32"))?
+                as u32;
+            crate::compatibility::cache::ensure_for_pid(pid).await?;
+        }
+        self.request(method, args).await
+    }
+    async fn request(&self, method: &str, args: Value) -> Result<Value> {
         let (tx, rx) = oneshot::channel();
         self.0
             .try_send(Work {
@@ -235,7 +251,7 @@ pub fn tools() -> Vec<Tool> {
         ),
         (
             "studio_connect",
-            "Verify the supported binary and attach to an explicit PID.",
+            "Discover bindings and verify compatibility in disposable projects before attaching to an explicit PID. First connection can take several minutes; temporary Studio session copies are deleted after verification.",
             "pid:integer",
             "pid",
         ),
@@ -383,7 +399,7 @@ impl Mcp {
 }
 impl ServerHandler for Mcp {
     fn get_info(&self) -> ServerConfig {
-        ServerConfig::new(ServerCapabilities::builder().enable_tools().build()).with_server_info(Implementation::new("vojo",env!("CARGO_PKG_VERSION"))).with_instructions("Vojo controls one explicit Vortex Studio process and project root. Windows x64. Native bindings are discovered and checked against a verified Studio ABI profile; unknown contracts are refused. Preview two-way sync before starting. Read before guarded writes; inspect conflicts and partial results. Deletions never propagate automatically. Object edits are direct Studio edits, not file sync. Save/export in Studio; native edits reset Studio undo history. Backups and guarded source undo are available. Reconnect after changing projects. No execution or cloud publishing tools.")
+        ServerConfig::new(ServerCapabilities::builder().enable_tools().build()).with_server_info(Implementation::new("vojo",env!("CARGO_PKG_VERSION"))).with_instructions("Vojo controls one explicit Vortex Studio process and project root. Windows x64. Native bindings are discovered automatically. New builds are verified in disposable Studio projects using temporary local session copies, deleted after testing. Approval is cached per build and verifier; unverified contracts are refused. First connection can take several minutes. Preview two-way sync before starting. Read before guarded writes; inspect conflicts and partial results. Deletions never propagate automatically. Object edits are direct Studio edits, not file sync. Save/export in Studio; native edits reset Studio undo history. Backups and guarded source undo are available. Reconnect after changing projects. No execution or cloud publishing tools.")
     }
     async fn list_tools(
         &self,
@@ -466,6 +482,9 @@ pub async fn serve(root: PathBuf, pid: Option<u32>) -> Result<()> {
         pid: std::process::id(),
         root: root.clone(),
     };
+    if let Some(pid) = pid {
+        crate::compatibility::cache::ensure_for_pid(pid).await?;
+    }
     let (actor, thread, ready) = worker(root, pid);
     ready.await?.map_err(anyhow::Error::msg)?;
     let stop = tokio_util::sync::CancellationToken::new();
@@ -521,7 +540,11 @@ pub async fn serve(root: PathBuf, pid: Option<u32>) -> Result<()> {
 pub async fn remote(ep: &Endpoint, method: &str, args: Value) -> Result<Value> {
     let v: Value = reqwest::Client::builder()
         .no_proxy()
-        .timeout(Duration::from_secs(190))
+        .timeout(Duration::from_secs(if method == "studio_connect" {
+            370
+        } else {
+            190
+        }))
         .build()?
         .post(format!("http://127.0.0.1:{}/call", ep.port))
         .bearer_auth(&ep.token)

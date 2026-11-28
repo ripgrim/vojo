@@ -2,3 +2,7 @@ Frida Core 17.11.0 is statically linked into vojo.exe.
 Source: https://github.com/frida/frida/tree/17.11.0
 License: licenses/Frida-wxWindows.txt and licenses/LGPL-2.0.txt
 Rust dependency notices are generated into RUST-LICENSES.json in each release archive.
+
+iced-x86 1.21.0
+Source: https://github.com/icedland/iced/tree/v1.21.0
+License: licenses/iced-x86-MIT.txt (included because the crate archive omits it)

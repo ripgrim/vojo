@@ -14,7 +14,8 @@ try {
     $stage = Join-Path $dist $name
     if (Test-Path -LiteralPath $stage) { throw "Package directory already exists: $stage" }
     New-Item -ItemType Directory -Force $stage | Out-Null
-    Copy-Item -LiteralPath 'target/release/vojo.exe','LICENSE','THIRD-PARTY-NOTICES','native-build.json' -Destination $stage
+    $executable = Join-Path $metadata.target_directory 'release/vojo.exe'
+    Copy-Item -LiteralPath $executable,'LICENSE','THIRD-PARTY-NOTICES','native-build.json' -Destination $stage
     Copy-Item -LiteralPath 'licenses' -Destination $stage -Recurse
     cargo bundle-licenses --format json --output (Join-Path $stage 'RUST-LICENSES.json')
     if ($LASTEXITCODE) { throw 'Dependency license bundling failed' }
@@ -38,6 +39,10 @@ try {
     foreach ($dep in $graph.packages) { if ($seen.Contains($dep.id)) { [void]$included.Add("$($dep.name)@$($dep.version)") } }
     $licenses.third_party_libraries = @($licenses.third_party_libraries | Where-Object { $included.Contains("$($_.package_name)@$($_.package_version)") })
     foreach ($dep in $licenses.third_party_libraries) {
+        # The pinned iced-x86 crate omits its license file from the crate archive.
+        if ($dep.package_name -eq 'iced-x86' -and $dep.package_version -eq '1.21.0') {
+            $dep.licenses = @([pscustomobject]@{ license = 'MIT'; text = (Get-Content -LiteralPath 'licenses/iced-x86-MIT.txt' -Raw) })
+        }
         if (!@($dep.licenses | Where-Object { $_.text -and $_.text -notmatch 'NOT FOUND' }).Count) { throw "Missing license text: $($dep.package_name)" }
     }
     $licenses | ConvertTo-Json -Depth 100 | Set-Content -LiteralPath (Join-Path $stage 'RUST-LICENSES.json') -Encoding utf8NoBOM

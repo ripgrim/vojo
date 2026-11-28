@@ -20,7 +20,7 @@ use windows_sys::Win32::{
     },
 };
 
-fn quote(arg: &OsStr) -> Vec<u16> {
+pub(crate) fn quote(arg: &OsStr) -> Vec<u16> {
     let mut result = vec![b'"' as u16];
     let mut slashes = 0;
     for ch in arg.encode_wide() {

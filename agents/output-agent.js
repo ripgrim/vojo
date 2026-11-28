@@ -36,7 +36,15 @@ Interceptor.attach(nativeAddress('output_frame'),{
   // R9 is the scoped ResMut wrapper. Never retain its pointee after this callback.
   for(let n=0;n<8&&outputQueue.length;n++){
    const job=outputQueue.shift();clearTimeout(job.timer);
-   try{job.resolve(outputMessage(args[3],job.level,job.message));}catch(e){job.reject(e);}
+   try{
+    if(job.probe){
+     let result;for(let i=0;i<2003;i++)result=outputMessage(args[3],['info','warning','error'][i%3],job.message+' '+i+' 雪 🌪');
+     const history=args[3].readPointer(),head=history.add(16).readU64().toNumber(),first=history.add(8).readPointer().add(head*112);
+     const oldest=first.add(32).readPointer().readUtf8String(first.add(40).readU64().toNumber());
+     if(result.history_count!==2000||oldest!==job.message+' 3 雪 🌪')throw new Error('Output growth/eviction mismatch');
+     job.resolve({appends:2003,history_count:2000,oldest_verified:true});
+    }else job.resolve(outputMessage(args[3],job.level,job.message));
+   }catch(e){job.reject(e);}
   }
  }
 });
@@ -47,6 +55,14 @@ rpc.exports.output=(level,message)=>{
  return new Promise((resolve,reject)=>{
   const job={level,message,resolve,reject};outputQueue.push(job);
   job.timer=setTimeout(()=>{const i=outputQueue.indexOf(job);if(i>=0){outputQueue.splice(i,1);reject(new Error('Studio Output collector timed out'));}},5000);
+ });
+};
+rpc.exports.output_probe=marker=>{
+ if(!VOJO_PROBE)throw new Error('Output ownership tests require an owned probe');
+ if(typeof marker!=='string'||!/^[0-9a-f-]{36}$/.test(marker))throw new Error('Invalid probe marker');
+ return new Promise((resolve,reject)=>{
+  const job={probe:true,message:marker,resolve,reject};outputQueue.push(job);
+  job.timer=setTimeout(()=>{const i=outputQueue.indexOf(job);if(i>=0){outputQueue.splice(i,1);reject(new Error('Output probe timed out'));}},30000);
  });
 };
 const sourceStatus=rpc.exports.status;

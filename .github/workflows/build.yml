@@ -95,5 +95,5 @@ jobs:
           TAG: ${{ github.ref_name }}
         run: |
           $files = @(Get-ChildItem dist/* | ForEach-Object FullName)
-          gh release create $env:TAG @files --verify-tag --draft --title "Vojo $env:TAG" --notes 'Windows x64. Discovers native bindings and requires a verified Studio ABI profile; unknown code/data changes are refused. Verified with Studio 0.10.1. Extract the ZIP, run .\vojo.exe install, then open a new terminal and run vojo.'
+          gh release create $env:TAG @files --verify-tag --draft --title "Vojo $env:TAG" --notes 'Windows x64. Automatically discovers native bindings and verifies compatible Studio builds in disposable projects before connecting. Verification includes script and object edits, recovery save/reopen, and temporary session cleanup. Results are cached per Studio build and verifier revision; unverified changes are refused. Tested with Studio 0.10.1; a second Studio version has not been tested. Extract the ZIP, run .\vojo.exe install, then open a new terminal and run vojo.'
           if ($LASTEXITCODE) { exit $LASTEXITCODE }

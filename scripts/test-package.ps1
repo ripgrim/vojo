@@ -14,12 +14,14 @@ $env:PATH = "$env:SystemRoot\System32;$env:SystemRoot"
 try {
     & $exe --version
     if ($LASTEXITCODE) { throw 'Standalone executable failed' }
-    & $exe serve --root $project --background
+    $started = & $exe serve --root $project --background | ConvertFrom-Json
     if ($LASTEXITCODE) { throw 'Packaged server failed to start' }
     $status = & $exe status --root $project | ConvertFrom-Json
     if ($LASTEXITCODE -or $status.connected) { throw 'Packaged server status failed' }
     & $exe stop --root $project
     if ($LASTEXITCODE) { throw 'Packaged server failed to stop' }
+    $process = Get-Process -Id $started.pid -ErrorAction SilentlyContinue
+    if ($process -and !$process.WaitForExit(10000)) { throw 'Packaged server did not exit after stop' }
     Write-Output 'Standalone package passed with only Windows system directories on PATH.'
 } finally {
     $env:PATH = $savedPath

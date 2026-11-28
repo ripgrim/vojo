@@ -20,6 +20,27 @@ try {
     if ($LASTEXITCODE) { throw 'Dependency license bundling failed' }
     $licenses = Get-Content -LiteralPath (Join-Path $stage 'RUST-LICENSES.json') -Raw | ConvertFrom-Json
     if (@($licenses.third_party_libraries).Count -eq 0) { throw 'No dependency notices generated' }
+    $graph = cargo metadata --locked --filter-platform x86_64-pc-windows-msvc --format-version 1 | ConvertFrom-Json
+    if ($LASTEXITCODE) { throw 'Platform dependency resolution failed' }
+    $nodes = @{}
+    foreach ($node in $graph.resolve.nodes) { $nodes[$node.id] = $node }
+    $seen = [Collections.Generic.HashSet[string]]::new()
+    $pending = [Collections.Generic.Stack[string]]::new()
+    $pending.Push($graph.resolve.root)
+    while ($pending.Count) {
+        $id = $pending.Pop()
+        if (!$seen.Add($id)) { continue }
+        foreach ($dep in $nodes[$id].deps) {
+            if (@($dep.dep_kinds | Where-Object { $_.kind -ne 'dev' }).Count) { $pending.Push($dep.pkg) }
+        }
+    }
+    $included = [Collections.Generic.HashSet[string]]::new()
+    foreach ($dep in $graph.packages) { if ($seen.Contains($dep.id)) { [void]$included.Add("$($dep.name)@$($dep.version)") } }
+    $licenses.third_party_libraries = @($licenses.third_party_libraries | Where-Object { $included.Contains("$($_.package_name)@$($_.package_version)") })
+    foreach ($dep in $licenses.third_party_libraries) {
+        if (!@($dep.licenses | Where-Object { $_.text -and $_.text -notmatch 'NOT FOUND' }).Count) { throw "Missing license text: $($dep.package_name)" }
+    }
+    $licenses | ConvertTo-Json -Depth 100 | Set-Content -LiteralPath (Join-Path $stage 'RUST-LICENSES.json') -Encoding utf8NoBOM
     & (Join-Path $stage 'vojo.exe') --version
     if ($LASTEXITCODE) { throw 'Packaged executable failed' }
     $zip = Join-Path $dist "$name.zip"

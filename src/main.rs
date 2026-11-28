@@ -1,9 +1,11 @@
 mod engine;
 mod files;
+mod install;
 mod launch;
 mod native;
 mod reconcile;
 mod server;
+mod wizard;
 use anyhow::Result;
 use clap::{Parser, Subcommand};
 use serde_json::json;
@@ -11,10 +13,29 @@ use serde_json::json;
 #[command(version, about)]
 struct Cli {
     #[command(subcommand)]
-    command: Command,
+    command: Option<Command>,
 }
 #[derive(Subcommand)]
 enum Command {
+    /// Install this release onto your user PATH. No administrator access required.
+    Install,
+    /// Pick a Studio window and folder, then start two-way sync in the background.
+    Start {
+        /// Local script folder. Omit to choose interactively.
+        folder: Option<std::path::PathBuf>,
+        #[arg(long)]
+        pid: Option<u32>,
+        /// Apply non-conflicting changes without prompting. Requires folder and --pid.
+        #[arg(long)]
+        yes: bool,
+    },
+    /// Register this project's MCP with Claude Code.
+    Setup {
+        #[arg(value_enum)]
+        client: wizard::Client,
+        #[arg(long)]
+        root: Option<std::path::PathBuf>,
+    },
     Processes,
     /// Start the persistent local server. Add --background to detach from the terminal.
     Serve {
@@ -29,18 +50,18 @@ enum Command {
     },
     /// Show the running server's connection and synchronization state.
     Status {
-        #[arg(long, default_value = ".")]
-        root: std::path::PathBuf,
+        #[arg(long)]
+        root: Option<std::path::PathBuf>,
     },
     /// Stop the server and detach from Studio.
     Stop {
-        #[arg(long, default_value = ".")]
-        root: std::path::PathBuf,
+        #[arg(long)]
+        root: Option<std::path::PathBuf>,
     },
     /// Stdio MCP adapter for an already-running local server.
     Mcp {
-        #[arg(long, default_value = ".")]
-        root: std::path::PathBuf,
+        #[arg(long)]
+        root: Option<std::path::PathBuf>,
     },
     /// Invoke a named MCP tool. Arguments are a JSON object.
     Call {
@@ -54,37 +75,24 @@ enum Command {
 #[tokio::main]
 async fn main() -> Result<()> {
     match Cli::parse().command {
-        Command::Processes => println!("{}", native::processes()),
-        Command::Serve {
+        Some(Command::Install) => install::install()?,
+        None => wizard::start(None, None, false).await?,
+        Some(Command::Start { folder, pid, yes }) => wizard::start(folder, pid, yes).await?,
+        Some(Command::Setup { client, root }) => wizard::setup(client, root)?,
+        Some(Command::Processes) => println!("{}", native::processes()),
+        Some(Command::Serve {
             root,
             pid,
             background,
             server_child,
-        } => {
+        }) => {
             let root = files::root(&root)?;
             if background {
-                let dir = server::state_dir(&root)?;
-                std::fs::create_dir_all(&dir)?;
-                let child = launch::spawn(&root, pid)?;
-                for _ in 0..120 {
-                    if let Some(status) = child.exit_code()? {
-                        anyhow::bail!(
-                            "Server exited ({status}); inspect {}",
-                            dir.join("server.log").display()
-                        );
-                    }
-                    if let Ok(ep) = server::endpoint(&root)
-                        && ep.pid == child.pid
-                    {
-                        println!(
-                            "{}",
-                            serde_json::json!({"pid":ep.pid,"url":format!("http://127.0.0.1:{}/mcp",ep.port),"root":root})
-                        );
-                        return Ok(());
-                    }
-                    tokio::time::sleep(std::time::Duration::from_millis(500)).await;
-                }
-                anyhow::bail!("Server is still starting; check vojo status and server.log");
+                let ep = server::background(&root, pid).await?;
+                println!(
+                    "{}",
+                    json!({"pid":ep.pid,"url":format!("http://127.0.0.1:{}/mcp",ep.port),"root":root})
+                );
             } else {
                 let _log = if server_child {
                     let dir = server::state_dir(&root)?;
@@ -101,18 +109,18 @@ async fn main() -> Result<()> {
                 server::serve(root, pid).await?;
             }
         }
-        Command::Status { root } => println!(
+        Some(Command::Status { root }) => println!(
             "{}",
             server::remote(
-                &server::endpoint(&files::root(&root)?)?,
+                &server::endpoint(&wizard::default_root(root)?)?,
                 "sync_status",
                 json!({})
             )
             .await?
         ),
-        Command::Stop { root } => server::stop(&files::root(&root)?).await?,
-        Command::Mcp { root } => server::stdio(&files::root(&root)?).await?,
-        Command::Call { tool, args, root } => println!(
+        Some(Command::Stop { root }) => server::stop(&wizard::default_root(root)?).await?,
+        Some(Command::Mcp { root }) => server::stdio(&wizard::default_root(root)?).await?,
+        Some(Command::Call { tool, args, root }) => println!(
             "{}",
             server::remote(
                 &server::endpoint(&files::root(&root)?)?,

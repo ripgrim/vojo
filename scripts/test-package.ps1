@@ -1,5 +1,5 @@
 #requires -Version 7.0
-param([Parameter(Mandatory)][string]$Archive)
+param([Parameter(Mandatory)][string]$Archive, [switch]$TestInstall)
 $ErrorActionPreference = 'Stop'
 $testRoot = Join-Path ([IO.Path]::GetTempPath()) ('vojo-package-' + [guid]::NewGuid().ToString('N'))
 $bin = Join-Path $testRoot 'bin'
@@ -23,6 +23,30 @@ try {
     $process = Get-Process -Id $started.pid -ErrorAction SilentlyContinue
     if ($process -and !$process.WaitForExit(10000)) { throw 'Packaged server did not exit after stop' }
     Write-Output 'Standalone package passed with only Windows system directories on PATH.'
+    if ($TestInstall) {
+        $key = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey('Environment', $true)
+        $oldUserPath = $key.GetValue('Path', $null, [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)
+        $oldKind = if ($null -ne $oldUserPath) { $key.GetValueKind('Path') } else { $null }
+        try {
+            & $exe install
+            if ($LASTEXITCODE) { throw 'Native install failed' }
+            $installed = Join-Path $env:LOCALAPPDATA 'Programs\Vojo'
+            $pathOnce = $key.GetValue('Path', '', [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)
+            if ($installed -notin $pathOnce.Split(';')) { throw 'Install did not add user PATH' }
+            & $exe install
+            if ($LASTEXITCODE) { throw 'Repeated install failed' }
+            if ($key.GetValue('Path', '', [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames) -ne $pathOnce) { throw 'Repeated install changed PATH' }
+            $env:PATH = "$installed;$savedPath"
+            if ((Get-Command vojo.exe).Source -ne (Join-Path $installed 'vojo.exe')) { throw 'Installed command is not discoverable' }
+            vojo.exe --version
+            if ($LASTEXITCODE) { throw 'Installed executable failed' }
+            Write-Output 'User PATH install and repeated install passed.'
+        } finally {
+            if ($null -eq $oldUserPath) { $key.DeleteValue('Path', $false) }
+            else { $key.SetValue('Path', $oldUserPath, $oldKind) }
+            $key.Dispose()
+        }
+    }
 } finally {
     $env:PATH = $savedPath
     $env:LOCALAPPDATA = $savedLocal

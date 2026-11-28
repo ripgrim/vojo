@@ -39,6 +39,40 @@ pub fn endpoint(root: &Path) -> Result<Endpoint> {
         state_dir(root)?.join("server.json"),
     )?)?)
 }
+pub async fn background(root: &Path, pid: Option<u32>) -> Result<Endpoint> {
+    let dir = state_dir(root)?;
+    fs::create_dir_all(&dir)?;
+    let child = crate::launch::spawn(root, pid)?;
+    for _ in 0..120 {
+        if let Some(status) = child.exit_code()? {
+            anyhow::bail!(
+                "Server exited ({status}); inspect {}",
+                dir.join("server.log").display()
+            );
+        }
+        if let Ok(ep) = endpoint(root)
+            && ep.pid == child.pid
+        {
+            return Ok(ep);
+        }
+        tokio::time::sleep(Duration::from_millis(500)).await;
+    }
+    anyhow::bail!("Server is still starting; check vojo status and server.log")
+}
+pub async fn running(root: &Path) -> Option<Endpoint> {
+    let ep = endpoint(root).ok()?;
+    let response = reqwest::Client::builder()
+        .no_proxy()
+        .timeout(Duration::from_secs(2))
+        .build()
+        .ok()?
+        .get(format!("http://127.0.0.1:{}/health", ep.port))
+        .bearer_auth(&ep.token)
+        .send()
+        .await
+        .ok()?;
+    response.status().is_success().then_some(ep)
+}
 fn private_dir(path: &Path) -> Result<()> {
     fs::create_dir_all(path)?;
     let user = std::process::Command::new("whoami.exe")

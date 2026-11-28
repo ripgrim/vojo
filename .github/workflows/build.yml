@@ -71,7 +71,7 @@ jobs:
           $archive = Get-ChildItem dist/*.zip | Select-Object -First 1
           $expected = (Get-Content dist/SHA256SUMS).Split(' ')[0]
           if ((Get-FileHash $archive.FullName -Algorithm SHA256).Hash.ToLowerInvariant() -ne $expected) { throw 'Checksum mismatch' }
-          ./scripts/test-package.ps1 -Archive $archive.FullName
+          ./scripts/test-package.ps1 -Archive $archive.FullName -TestInstall
 
   release:
     if: startsWith(github.ref, 'refs/tags/v')
@@ -93,5 +93,5 @@ jobs:
           TAG: ${{ github.ref_name }}
         run: |
           $files = @(Get-ChildItem dist/* | ForEach-Object FullName)
-          gh release create $env:TAG @files --verify-tag --draft --title "Vojo $env:TAG" --notes 'Windows x64. Vortex Studio 0.10.1 only. Native bridge is experimental. Publish after the disposable Studio save/reopen check passes.'
+          gh release create $env:TAG @files --verify-tag --draft --title "Vojo $env:TAG" --notes 'Windows x64. Vortex Studio 0.10.1 only. Experimental native bridge. Extract the ZIP, run .\vojo.exe install, then open a new terminal and run vojo.'
           if ($LASTEXITCODE) { exit $LASTEXITCODE }

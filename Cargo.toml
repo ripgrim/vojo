@@ -1,6 +1,6 @@
 [package]
 name = "vojo"
-version = "0.4.2"
+version = "0.5.0"
 edition = "2024"
 rust-version = "1.88"
 description = "Local two-way script sync and MCP for Vortex Studio"

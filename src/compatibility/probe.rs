@@ -714,7 +714,7 @@ fn exercise(engine: &mut Engine, marker: &str) -> Result<Expected> {
     );
     expected.check_live(engine)?;
 
-    eprintln!("Probe: creating and editing the ten native classes");
+    eprintln!("Probe: creating and editing the eleven native classes");
     let classes = [
         ("Workspace", "Folder", "ProbeFolder", json!({})),
         ("Workspace/ProbeFolder", "Model", "ProbeModel", json!({})),
@@ -723,6 +723,12 @@ fn exercise(engine: &mut Engine, marker: &str) -> Result<Expected> {
             "Part",
             "ProbePart",
             json!({"Position":typed("Vector3",json!([7.0,11.0,-3.0])),"Size":typed("Vector3",json!([6.0,2.0,4.0])),"Color":typed("Color3",json!([0.25,0.5,0.75])),"Anchored":false,"CanCollide":false}),
+        ),
+        (
+            "Workspace/ProbeFolder",
+            "MeshPart",
+            "ProbeMesh",
+            json!({"Size":typed("Vector3",json!([2.0,3.0,4.0])),"Transparency":0.5,"MeshId":"/mesh/4242","TextureID":"/texture/2424"}),
         ),
         (
             "StarterGui",
@@ -773,7 +779,11 @@ fn exercise(engine: &mut Engine, marker: &str) -> Result<Expected> {
             "studio_create_instance",
             json!({"parent_id":id,"class_name":class,"name":name,"properties":properties}),
         )?;
-        ensure!(created["complete"] == true, "Incomplete creation: {class}");
+        ensure!(
+            created["complete"] == true,
+            "Incomplete creation: {class}: {}",
+            created["error"]
+        );
         properties["Name"] = json!(name);
         expected.instances.insert(
             format!("{parent}/{name}"),

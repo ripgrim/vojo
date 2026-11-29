@@ -11,9 +11,11 @@ const commonProperties={Name:spec('String',{max_bytes:4096})};
 const guiProperties={...commonProperties,Position:spec('UDim2'),Size:spec('UDim2'),AnchorPoint:spec('Vector2'),BackgroundColor3:spec('Color3'),BorderColor3:spec('Color3'),BackgroundTransparency:spec('Number',{min:0,max:1}),Rotation:spec('Number'),ZIndex:spec('Integer',{min:0,max:100000}),LayoutOrder:spec('Integer'),BorderSizePixel:spec('Integer',{min:0,max:10000}),Visible:spec('Bool'),ClipsDescendants:spec('Bool'),Active:spec('Bool')};
 const textProperties={...guiProperties,Text:spec('String'),TextColor3:spec('Color3'),TextStrokeColor3:spec('Color3'),TextSize:spec('Number',{min:1,max:1000}),TextTransparency:spec('Number',{min:0,max:1}),TextStrokeTransparency:spec('Number',{min:0,max:1}),TextScaled:spec('Bool'),TextWrapped:spec('Bool'),RichText:spec('Bool')};
 const imageProperties={...guiProperties,Image:spec('String'),ImageColor3:spec('Color3'),ImageTransparency:spec('Number',{min:0,max:1})};
+const partProperties={...commonProperties,Position:spec('Vector3'),Size:spec('Vector3',{positive:true}),Orientation:spec('Vector3'),Color:spec('Color3'),Transparency:spec('Number',{min:0,max:1}),Anchored:spec('Bool'),CanCollide:spec('Bool'),CanTouch:spec('Bool'),CanQuery:spec('Bool'),CastShadow:spec('Bool'),Massless:spec('Bool'),Locked:spec('Bool')};
 const classProperties={
  Folder:commonProperties,Model:commonProperties,
- Part:{...commonProperties,Position:spec('Vector3'),Size:spec('Vector3',{positive:true}),Orientation:spec('Vector3'),Color:spec('Color3'),Transparency:spec('Number',{min:0,max:1}),Anchored:spec('Bool'),CanCollide:spec('Bool'),CanTouch:spec('Bool'),CanQuery:spec('Bool'),CastShadow:spec('Bool'),Massless:spec('Bool'),Locked:spec('Bool')},
+ Part:partProperties,
+ MeshPart:{...partProperties,MeshId:spec('String',{max_bytes:1024}),TextureID:spec('String',{max_bytes:1024})},
  ScreenGui:{...commonProperties,Enabled:spec('Bool'),ResetOnSpawn:spec('Bool'),DisplayOrder:spec('Integer')},
  Frame:guiProperties,TextLabel:textProperties,TextButton:textProperties,ImageLabel:imageProperties,ImageButton:imageProperties,
  UICorner:{...commonProperties,CornerRadius:spec('UDim')}
@@ -39,7 +41,7 @@ function validateProperty(klass,key,value){
 }
 function validateUpdates(klass,updates){if(!updates||typeof updates!=='object'||Array.isArray(updates)||Object.keys(updates).length>64)throw new Error('Invalid property object');for(const [k,v] of Object.entries(updates))validateProperty(klass,k,v);}
 function decodeProperty(v,klass,key){
- const t=propertySpec(klass,key).type,tag=v.readU8();if(tag!==typeTags[t])throw new Error('Unexpected native type for '+klass+'.'+key);
+ const t=propertySpec(klass,key).type,tag=v.readU8();if(tag!==typeTags[t])throw new Error('Unexpected native type '+tag+' for '+klass+'.'+key);
  if(tag===0)return !!v.add(1).readU8();
  if(tag===1){const n=v.add(8).readDouble();if(!Number.isFinite(n))throw new Error('Non-finite native property');return n;}
  if(tag===2){const n=v.add(24).readU64().toNumber();if(n>1048576)throw new Error('Native property string exceeds 1 MiB');return n?v.add(16).readPointer().readUtf8String(n):'';}
@@ -200,15 +202,18 @@ function writeProperty(handle,id,key,value,klass){
   try{if(out.readU64().toString()!=='0')throw new Error('Studio rejected property write: '+key);}finally{dropPropertyNative(out);}
  }finally{borrowed.delete(keep);}
 }
+const assetPrefixes={MeshId:'/mesh/',TextureID:'/texture/'};
+function canonical(klass,key,value){return klass==='MeshPart'&&assetPrefixes[key]&&/^[0-9]+$/.test(value)?assetPrefixes[key]+value:value;}
 function applyProperties(handle,dirty,entry,updates,names){
  const applied=[];let error=null,record=null;
  try{
-  for(const [key,value] of Object.entries(updates)){
+  for(const [key,raw] of Object.entries(updates)){
+   const value=canonical(entry.class_name,key,raw);
    const current=propertyRecord(handle,currentInstance(handle,entry.id,context),[key]);
    if(sameValue(current.properties[key],value))continue;
    writeProperty(handle,entry.id,key,value,entry.class_name);applied.push(key);markDirty(dirty);
    const after=propertyRecord(handle,currentInstance(handle,entry.id,context),[key]);
-   if(!sameValue(after.properties[key],value,true))throw new Error('Property readback differs from request: '+key);
+   if(!sameValue(after.properties[key],value,true))throw new Error('Property readback differs from request: '+key+' (read '+JSON.stringify(after.properties[key])+')');
   }
  }catch(e){error=String(e);}
  try{record=propertyRecord(handle,currentInstance(handle,entry.id,context),names);}catch(e){error=(error?error+'; ':'')+'Readback failed: '+String(e);}

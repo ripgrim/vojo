@@ -916,7 +916,7 @@ mod tests {
             imports: imports::read(&pe).unwrap(),
             registry: report["registry"].clone(),
         };
-        assert_eq!(family.descriptors.as_object().unwrap().len(), 13);
+        assert_eq!(family.descriptors.as_object().unwrap().len(), 14);
         let rules: candidates::Rules =
             serde_json::from_str(include_str!("../../compatibility/instruction-rules.json"))
                 .unwrap();

@@ -531,6 +531,10 @@ fn write_script(engine: &mut Engine, path: &str, source: &str) -> Result<Value> 
 }
 fn synchronize(engine: &mut Engine) -> Result<()> {
     let plan = engine.dispatch("two_way_preview", json!({}))?;
+    ensure!(
+        plan["conflicts"].as_array().is_some_and(Vec::is_empty),
+        "Unexpected sync conflicts in disposable proof"
+    );
     let applied = engine.dispatch(
         "two_way_start",
         json!({"plan_id":plan["plan_id"],"watch":false}),
@@ -634,6 +638,81 @@ fn exercise(engine: &mut Engine, marker: &str) -> Result<Expected> {
             .is_err(),
         "Stale source guard accepted"
     );
+
+    eprintln!("Probe: testing nested module containers and init mapping");
+    let package = "ReplicatedStorage/Packages/Fusion";
+    for (path, source) in [
+        (package.to_owned(), "return {}"),
+        (format!("{package}/Animation/Spring"), "return 'spring'"),
+    ] {
+        engine.dispatch(
+            "studio_create_script",
+            json!({"path":path,"class_name":"ModuleScript","source":source}),
+        )?;
+        expected.scripts.insert(path, source.into());
+    }
+    synchronize(engine)?;
+    let parent_file = engine.root.join(format!("{package}/init.luau"));
+    ensure!(
+        fs::read_to_string(&parent_file)? == "return {}",
+        "Module container did not export as init.luau"
+    );
+    let child_file = engine.root.join(format!("{package}/Animation/Spring.luau"));
+    fs::write(&child_file, "return 'local spring'")?;
+    fs::write(
+        engine
+            .root
+            .join(format!("{package}/Animation/NewChild.luau")),
+        "return 'new child'",
+    )?;
+    synchronize(engine)?;
+    ensure!(
+        read_script(engine, &format!("{package}/Animation/Spring"))?["source"]
+            == "return 'local spring'",
+        "Nested local edit failed"
+    );
+    expected.scripts.insert(
+        format!("{package}/Animation/Spring"),
+        "return 'local spring'".into(),
+    );
+    expected.scripts.insert(
+        format!("{package}/Animation/NewChild"),
+        "return 'new child'".into(),
+    );
+    fs::write(&parent_file, "return 'local parent'")?;
+    synchronize(engine)?;
+    ensure!(
+        read_script(engine, package)?["source"] == "return 'local parent'",
+        "Init local edit failed"
+    );
+    write_script(engine, package, "return 'studio parent'")?;
+    synchronize(engine)?;
+    ensure!(
+        fs::read_to_string(&parent_file)? == "return 'studio parent'",
+        "Init Studio edit failed"
+    );
+    expected
+        .scripts
+        .insert(package.into(), "return 'studio parent'".into());
+    let local_package = "ReplicatedStorage/LocalPackage";
+    fs::create_dir_all(engine.root.join(local_package))?;
+    fs::write(
+        engine.root.join(format!("{local_package}/init.luau")),
+        "return 'local package'",
+    )?;
+    fs::write(
+        engine.root.join(format!("{local_package}/Child.luau")),
+        "return 'local child'",
+    )?;
+    synchronize(engine)?;
+    expected
+        .scripts
+        .insert(local_package.into(), "return 'local package'".into());
+    expected.scripts.insert(
+        format!("{local_package}/Child"),
+        "return 'local child'".into(),
+    );
+    expected.check_live(engine)?;
 
     eprintln!("Probe: creating and editing the ten native classes");
     let classes = [

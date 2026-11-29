@@ -175,7 +175,7 @@ pub fn backup(root: &Path, value: &Value) -> Result<String> {
     json_write(root, &path, value)?;
     Ok(path)
 }
-pub fn local_file(root: &Path, path: &str, class: &str) -> Result<String> {
+pub fn local_file(root: &Path, path: &str, class: &str, container: bool) -> Result<String> {
     native_path(path)?;
     let (head, tail) = path.split_once('/').unwrap();
     let aliases: Vec<_> = fs::read_dir(root)?
@@ -194,11 +194,17 @@ pub fn local_file(root: &Path, path: &str, class: &str) -> Result<String> {
         _ => anyhow::bail!("Unsupported script class"),
     };
     let unsuffixed = root.join(&folder).join(tail);
-    ensure!(
-        !unsuffixed.is_dir(),
-        "A local directory already occupies the script path: {path}"
-    );
-    Ok(format!("{folder}/{tail}{suffix}"))
+    if container
+        || unsuffixed.is_dir()
+        || tail
+            .rsplit('/')
+            .next()
+            .is_some_and(|n| n.eq_ignore_ascii_case("init"))
+    {
+        Ok(format!("{folder}/{tail}/init{suffix}"))
+    } else {
+        Ok(format!("{folder}/{tail}{suffix}"))
+    }
 }
 pub fn scan(root: &Path) -> Result<Vec<Value>> {
     fn walk(
@@ -232,10 +238,15 @@ pub fn scan(root: &Path) -> Result<Vec<Value>> {
             if let Some((suffix, class)) = suffix {
                 let stem = &n[..n.len() - suffix.len()];
                 name(stem)?;
-                ensure!(
-                    !folder.join(stem).is_dir(),
-                    "A folder and script share the same Studio path: {prefix}/{stem}"
-                );
+                let path = if stem.eq_ignore_ascii_case("init") {
+                    ensure!(
+                        prefix.contains('/'),
+                        "Service folders cannot have init scripts"
+                    );
+                    prefix.to_owned()
+                } else {
+                    format!("{prefix}/{stem}")
+                };
                 let file = e
                     .path()
                     .strip_prefix(root)?
@@ -245,7 +256,7 @@ pub fn scan(root: &Path) -> Result<Vec<Value>> {
                     .ok_or_else(|| anyhow::anyhow!("File changed during scan"))?;
                 *total += text.len();
                 ensure!(*total <= 64 * MAX_SOURCE, "Project snapshot exceeds 64 MiB");
-                out.push(json!({"file":file,"path":format!("{prefix}/{stem}"),"class_name":class,"source":text}));
+                out.push(json!({"file":file,"path":path,"class_name":class,"source":text}));
             } else if meta.is_symlink() {
                 anyhow::bail!("Links are not supported in mapped folders");
             }
@@ -276,6 +287,48 @@ pub fn scan(root: &Path) -> Result<Vec<Value>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn init_containers_siblings_and_duplicate_paths() {
+        let dir = tempfile::tempdir().unwrap();
+        for (file, source) in [
+            ("ReplicatedStorage/Fusion/init.luau", "parent"),
+            ("ReplicatedStorage/Fusion/Animation/Spring.luau", "child"),
+            ("ServerScriptService/Runner/init.server.lua", "server"),
+            ("StarterPlayerScripts/Client/init.client.luau", "client"),
+        ] {
+            cas(dir.path(), file, None, source).unwrap();
+        }
+        let rows = scan(dir.path()).unwrap();
+        assert!(
+            rows.iter()
+                .any(|r| r["path"] == "ReplicatedStorage/Fusion" && r["source"] == "parent")
+        );
+        assert!(
+            rows.iter()
+                .any(|r| r["path"] == "ServerScriptService/Runner" && r["class_name"] == "Script")
+        );
+        assert_eq!(
+            local_file(dir.path(), "ReplicatedStorage/Fusion", "ModuleScript", true).unwrap(),
+            "ReplicatedStorage/Fusion/init.luau"
+        );
+        cas(
+            dir.path(),
+            "ReplicatedStorage/Fusion.luau",
+            None,
+            "duplicate",
+        )
+        .unwrap();
+        let plan = crate::reconcile::plan(&Default::default(), &scan(dir.path()).unwrap(), &[]);
+        assert!(
+            plan["conflicts"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|r| r["kind"] == "duplicate_path")
+        );
+        fs::remove_file(dir.path().join("ReplicatedStorage/Fusion/init.luau")).unwrap();
+        assert!(crate::reconcile::plan(&Default::default(),&scan(dir.path()).unwrap(),&[])["conflicts"].as_array().unwrap().is_empty());
+    }
     #[test]
     fn windows_names_and_traversal_are_rejected() {
         for n in [

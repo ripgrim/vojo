@@ -215,7 +215,13 @@ impl Engine {
         let file = if !l.is_null() {
             string(l, "file")?.to_owned()
         } else {
-            files::local_file(&self.root, path, class)?
+            let snapshot = self.snapshot()?;
+            let container = snapshot["scripts"].as_array().unwrap().iter().any(|s| {
+                s["path"]
+                    .as_str()
+                    .is_some_and(|p| p.starts_with(&format!("{path}/")))
+            });
+            files::local_file(&self.root, path, class, container)?
         };
         let backup = if item["kind"] != "adopt" {
             Some(files::backup(

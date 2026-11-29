@@ -142,7 +142,7 @@ rpc.exports={
      if(matches.length>1||matches.some(node=>node.path!==currentPath))throw new Error('Ambiguous or case-colliding Studio path: '+currentPath);
      if(matches.length){
       if(final)throw new Error('Studio target already exists: '+path);
-      if(matches[0].class_name!==(i===0?parts[0]:'Folder'))throw new Error('Non-folder blocks Studio path: '+currentPath);
+      if(i===0?matches[0].class_name!==parts[0]:matches[0].class_name!=='Folder'&&!scriptClasses.includes(matches[0].class_name))throw new Error('Unsupported container blocks Studio path: '+currentPath);
       parent=matches[0];continue;
      }
      if(i===0)throw new Error('Studio service is missing: '+parts[0]);

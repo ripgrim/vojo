@@ -25,23 +25,12 @@ pub fn plan(base: &BTreeMap<String, Value>, local: &[Value], remote: &[Value]) -
                 .take_while(|(a, b)| a.to_lowercase() == b.to_lowercase())
                 .any(|(a, b)| a != b)
         });
-        let hierarchy = live.iter().any(|other| {
-            *other != path
-                && (path
-                    .to_lowercase()
-                    .starts_with(&format!("{}/", other.to_lowercase()))
-                    || other
-                        .to_lowercase()
-                        .starts_with(&format!("{}/", path.to_lowercase())))
-        });
         let kind = if ls.len() > 1 || rs.len() > 1 {
             item["local_candidates"] = json!(ls);
             item["remote_candidates"] = json!(rs);
             "duplicate_path"
         } else if case {
             "case_collision"
-        } else if hierarchy {
-            "hierarchy_collision"
         } else if l.is_null() && r.is_null() {
             "forget"
         } else if !b.is_null() && (l.is_null() || r.is_null()) {
@@ -130,12 +119,18 @@ mod tests {
     }
     #[test]
     fn namespace_collisions() {
-        for p in ["ReplicatedStorage/a", "ReplicatedStorage/A/B"] {
-            let mut other = r("b");
-            other["path"] = json!(p);
-            let p = plan(&BTreeMap::new(), &[r("a")], &[other]);
-            assert_eq!(p["conflicts"].as_array().unwrap().len(), 2);
-        }
+        let mut other = r("b");
+        other["path"] = json!("ReplicatedStorage/a");
+        let p = plan(&BTreeMap::new(), &[r("a")], &[other]);
+        assert_eq!(p["conflicts"].as_array().unwrap().len(), 2);
+    }
+    #[test]
+    fn scripts_can_contain_other_scripts() {
+        let mut child = r("child");
+        child["path"] = json!("ReplicatedStorage/A/Animation/Spring");
+        let p = plan(&BTreeMap::new(), &[], &[r("parent"), child]);
+        assert_eq!(p["conflicts"].as_array().unwrap().len(), 0);
+        assert_eq!(p["actions"].as_array().unwrap().len(), 2);
     }
     #[test]
     fn different_parents_allow_different_child_casing() {

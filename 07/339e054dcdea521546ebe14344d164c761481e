@@ -1,0 +1,37 @@
+agents/agent.js
+  s_6d3d21d260996b::t_e93775c9533117 145
+src/reconcile.rs
+  s_6d3d21d260996b::t_e93775c9533117 126-133
+  s_6d3d21d260996b::t_1844cc421aca35 122-125
+src/compatibility/probe.rs
+  s_6d3d21d260996b::t_2f495c5481b012 644-651,656-659,662-681,684-687,690-696,699-714
+  s_6d3d21d260996b::t_0eb1576078979d 534-537
+  s_6d3d21d260996b::t_432195287f8747 642-643,652-655,660-661,682-683,688-689,697-698,715-716
+Cargo.toml
+  s_6d3d21d260996b::t_2f495c5481b012 3
+src/files.rs
+  s_6d3d21d260996b::t_e93775c9533117 178,204-207,241,246,259
+  s_6d3d21d260996b::t_2f495c5481b012 197-203,242-245,247-249,293-299,301-328
+  s_6d3d21d260996b::t_432195287f8747 291-292,300,329-332
+src/engine.rs
+  s_6d3d21d260996b::t_e93775c9533117 218,224
+  s_6d3d21d260996b::t_2f495c5481b012 219-223
+Cargo.lock
+  s_6d3d21d260996b::t_83e3e660385b9b 1970
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "07339e054dcdea521546ebe14344d164c761481e",
+  "prompts": {},
+  "sessions": {
+    "s_6d3d21d260996b": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a21ffe-0df4-7d13-9238-19999c559b59",
+        "model": "gpt-6.1-sol"
+      },
+      "human_author": "grim <75869731+ripgrim@users.noreply.github.com>"
+    }
+  }
+}

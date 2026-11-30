@@ -13,7 +13,7 @@ const textProperties={...guiProperties,Text:spec('String'),TextColor3:spec('Colo
 const imageProperties={...guiProperties,Image:spec('String'),ImageColor3:spec('Color3'),ImageTransparency:spec('Number',{min:0,max:1})};
 const partProperties={...commonProperties,Position:spec('Vector3'),Size:spec('Vector3',{positive:true}),Orientation:spec('Vector3'),Color:spec('Color3'),Transparency:spec('Number',{min:0,max:1}),Anchored:spec('Bool'),CanCollide:spec('Bool'),CanTouch:spec('Bool'),CanQuery:spec('Bool'),CastShadow:spec('Bool'),Massless:spec('Bool'),Locked:spec('Bool')};
 const classProperties={
- Folder:commonProperties,Model:commonProperties,
+ Folder:commonProperties,Model:commonProperties,RemoteEvent:commonProperties,RemoteFunction:commonProperties,
  Part:partProperties,
  MeshPart:{...partProperties,MeshId:spec('String',{max_bytes:1024}),TextureID:spec('String',{max_bytes:1024})},
  ScreenGui:{...commonProperties,Enabled:spec('Bool'),ResetOnSpawn:spec('Bool'),DisplayOrder:spec('Integer')},

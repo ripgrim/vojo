@@ -800,6 +800,52 @@ fn data_binding(pe: &Pe<'_>, rva: u32, len: usize) -> Result<Binding> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    /// Top-level keys of the agent's `classProperties` object literal.
+    fn agent_classes() -> Vec<String> {
+        let source = include_str!("../../agents/instance-agent.js");
+        let start = source.find("const classProperties={").unwrap() + 23;
+        let (mut depth, mut token, mut classes) = (0, String::new(), Vec::new());
+        for c in source[start..].chars() {
+            match c {
+                '{' | '(' => depth += 1,
+                '}' | ')' if depth == 0 => break,
+                '}' | ')' => depth -= 1,
+                ':' if depth == 0 => classes.push(std::mem::take(&mut token)),
+                ',' | '\n' | ' ' if depth == 0 => token.clear(),
+                c if depth == 0 => token.push(c),
+                _ => {}
+            }
+        }
+        classes
+    }
+    #[test]
+    fn every_creatable_class_has_reflected_descriptors() {
+        let family: Family =
+            serde_json::from_str(include_str!("../../compatibility/reflection-family.json"))
+                .unwrap();
+        let classes = agent_classes();
+        assert!(classes.iter().any(|c| c == "RemoteEvent"));
+        assert!(classes.iter().any(|c| c == "RemoteFunction"));
+        for class in &classes {
+            let descriptor = &family.descriptors[class];
+            assert_eq!(descriptor["class_name"], class.as_str(), "{class}");
+            assert_eq!(descriptor["creatable"], 1, "{class}");
+            assert_eq!(
+                descriptor["descriptor"], family.registry["classes"][class]["descriptor"],
+                "{class}"
+            );
+            for property in ["Name", "Parent"] {
+                assert!(
+                    descriptor["properties"][property]["setter"].is_u64(),
+                    "{class}.{property}"
+                );
+            }
+        }
+        for class in ["RemoteEvent", "RemoteFunction"] {
+            let properties = family.descriptors[class]["properties"].as_object().unwrap();
+            assert_eq!(properties.len(), 2, "{class} exposes only Name and Parent");
+        }
+    }
     #[test]
     #[ignore = "requires the installed reference Studio executable"]
     fn real_family_rejects_layout_flags_and_callback_changes() {
@@ -916,7 +962,7 @@ mod tests {
             imports: imports::read(&pe).unwrap(),
             registry: report["registry"].clone(),
         };
-        assert_eq!(family.descriptors.as_object().unwrap().len(), 14);
+        assert_eq!(family.descriptors.as_object().unwrap().len(), 16);
         let rules: candidates::Rules =
             serde_json::from_str(include_str!("../../compatibility/instruction-rules.json"))
                 .unwrap();

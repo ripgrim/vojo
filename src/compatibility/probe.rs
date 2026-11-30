@@ -714,7 +714,7 @@ fn exercise(engine: &mut Engine, marker: &str) -> Result<Expected> {
     );
     expected.check_live(engine)?;
 
-    eprintln!("Probe: creating and editing the eleven native classes");
+    eprintln!("Probe: creating and editing the thirteen native classes");
     let classes = [
         ("Workspace", "Folder", "ProbeFolder", json!({})),
         ("Workspace/ProbeFolder", "Model", "ProbeModel", json!({})),
@@ -771,6 +771,13 @@ fn exercise(engine: &mut Engine, marker: &str) -> Result<Expected> {
             "UICorner",
             "Corners",
             json!({"CornerRadius":typed("UDim",json!([0.25,17]))}),
+        ),
+        ("ReplicatedStorage", "RemoteEvent", "ProbeEvent", json!({})),
+        (
+            "ReplicatedStorage",
+            "RemoteFunction",
+            "ProbeFunction",
+            json!({}),
         ),
     ];
     for (parent, class, name, mut properties) in classes {

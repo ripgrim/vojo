@@ -1,4 +1,4 @@
-Frida Core 17.11.0 is statically linked into vojo.exe.
+Frida Core 17.11.0 is statically linked into vojo.exe (Windows) and vojo (macOS).
 Source: https://github.com/frida/frida/tree/17.11.0
 License: licenses/Frida-wxWindows.txt and licenses/LGPL-2.0.txt
 Rust dependency notices are generated into RUST-LICENSES.json in each release archive.
@@ -6,3 +6,7 @@ Rust dependency notices are generated into RUST-LICENSES.json in each release ar
 iced-x86 1.21.0
 Source: https://github.com/icedland/iced/tree/v1.21.0
 License: licenses/iced-x86-MIT.txt (included because the crate archive omits it)
+
+objc2-core-foundation 0.3.2 and objc2-io-kit 0.3.2 (macOS only)
+Source: https://github.com/madsmtm/objc2
+License: licenses/objc2-MIT.txt (Zlib OR Apache-2.0 OR MIT; MIT chosen, included because the crate archives omit it)

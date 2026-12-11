@@ -75,25 +75,84 @@ jobs:
           if ((Get-FileHash $archive.FullName -Algorithm SHA256).Hash.ToLowerInvariant() -ne $expected) { throw 'Checksum mismatch' }
           ./scripts/test-package.ps1 -Archive $archive.FullName -TestInstall
 
+  build-macos:
+    runs-on: macos-14
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: Install pinned Rust toolchain
+        run: rustup toolchain install 1.99.1 --profile minimal --component rustfmt --component clippy --target aarch64-apple-darwin
+      - name: Prepare pinned Frida devkit
+        run: ./scripts/setup-native.sh
+      - name: Check formatting and lint
+        run: |
+          cargo fmt --check
+          cargo clippy --locked --all-targets -- -D warnings
+      - name: Test release binary and transports
+        run: |
+          node --test tests/bindings.test.cjs
+          cargo test --release --locked
+      - name: Package executable and licenses
+        env:
+          TAG: ${{ github.ref_name }}
+          REF_TYPE: ${{ github.ref_type }}
+        run: |
+          cargo install cargo-bundle-licenses --version 5.0.0 --locked
+          if [ "$REF_TYPE" = tag ]; then ./scripts/package.sh "${TAG#v}"; else ./scripts/package.sh; fi
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: vojo-macos-arm64
+          path: |
+            dist/*.zip
+            dist/SHA256SUMS
+          if-no-files-found: error
+
+  smoke-macos:
+    needs: build-macos
+    runs-on: macos-14
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: vojo-macos-arm64
+          path: dist
+      - name: Verify checksum and standalone startup
+        run: |
+          (cd dist && shasum -a 256 -c SHA256SUMS)
+          ./scripts/test-package.sh dist/*.zip --test-install
+
   release:
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [build, smoke]
-    runs-on: windows-2022
+    needs: [build, smoke, build-macos, smoke-macos]
+    runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          sparse-checkout: .github/release-notes.md
+          sparse-checkout-cone-mode: false
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           name: vojo-windows-x86_64
-          path: dist
+          path: windows
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: vojo-macos-arm64
+          path: macos
       - name: Create draft release
-        shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           TAG: ${{ github.ref_name }}
         run: |
-          $files = @(Get-ChildItem dist/* | ForEach-Object FullName)
-          gh release create $env:TAG @files --verify-tag --draft --title "Vojo $env:TAG" --notes 'Windows x64. Automatically discovers native bindings and verifies compatible Studio builds in disposable projects before connecting. Verification includes script and object edits, recovery save/reopen, and temporary session cleanup. Results are cached per Studio build and verifier revision; unverified changes are refused. Tested with Studio 0.10.1; a second Studio version has not been tested. Extract the ZIP, run .\vojo.exe install, then open a new terminal and run vojo.'
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          set -euo pipefail
+          mkdir dist
+          cp windows/*.zip macos/*.zip dist/
+          # One SHA256SUMS lists every archive; vojo update picks its own line.
+          cat windows/SHA256SUMS macos/SHA256SUMS | tr -d '\r' > dist/SHA256SUMS
+          (cd dist && sha256sum -c SHA256SUMS)
+          sed "s/{version}/${TAG#v}/g" .github/release-notes.md > notes.md
+          gh release create "$TAG" dist/* --verify-tag --draft --title "Vojo $TAG" --notes-file notes.md

@@ -1,0 +1,11 @@
+{
+  "platform": "macos-arm64",
+  "studio_version": "0.11.1",
+  "studio_sha256": "87bbfc9fb08f670a40822b8c6db711e7a370c83513a47b003a92982224108045",
+  "compatibility_profile": null,
+  "compatibility_contract_sha256": null,
+  "frida_version": "17.11.0",
+  "frida_devkit": "frida-core-devkit-17.11.0-macos-arm64.tar.xz",
+  "frida_devkit_sha256": "8bbab37cb7b62b55ce0ed82e708f76954df33abc02792fea233e28f169925ac0",
+  "frida_source": "https://github.com/frida/frida/tree/17.11.0"
+}

@@ -1973,6 +1973,7 @@ dependencies = [
  "axum",
  "clap",
  "iced-x86",
+ "libc",
  "memchr",
  "reqwest",
  "rmcp",

@@ -2,8 +2,13 @@ mod compatibility;
 mod engine;
 mod files;
 mod install;
+#[cfg(windows)]
+mod launch;
+#[cfg(unix)]
+#[path = "launch_unix.rs"]
 mod launch;
 mod native;
+mod platform;
 mod reconcile;
 mod server;
 mod update;

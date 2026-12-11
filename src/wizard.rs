@@ -12,10 +12,7 @@ pub enum Client {
 }
 
 fn preferences() -> Result<PathBuf> {
-    Ok(
-        PathBuf::from(std::env::var_os("LOCALAPPDATA").context("LOCALAPPDATA is missing")?)
-            .join("Vojo"),
-    )
+    Ok(crate::platform::local_data()?.join("Vojo"))
 }
 
 fn recent() -> Result<Vec<PathBuf>> {
@@ -120,6 +117,14 @@ fn choose_root() -> Result<Option<PathBuf>> {
     }
 }
 
+#[cfg(not(windows))]
+fn browse_folder() -> Result<Option<PathBuf>> {
+    Err(crate::platform::unsupported(
+        "The folder picker (type a folder path instead)",
+    ))
+}
+
+#[cfg(windows)]
 fn browse_folder() -> Result<Option<PathBuf>> {
     // The Windows folder dialog runs on its own STA thread; no terminal UI runtime.
     std::thread::spawn(|| -> Result<Option<PathBuf>> {
@@ -159,6 +164,21 @@ fn browse_folder() -> Result<Option<PathBuf>> {
     .map_err(|_| anyhow::anyhow!("Folder picker failed"))?
 }
 
+/// macOS has no portable window enumeration without extra permissions; list
+/// Studio processes instead. Attaching stays refused until the port is verified.
+#[cfg(not(windows))]
+fn studio_windows() -> Vec<(u32, String)> {
+    let mut rows: Vec<(u32, String)> = native::processes()
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|p| Some((p["pid"].as_u64()? as u32, "Vortex Studio".to_owned())))
+        .collect();
+    rows.sort();
+    rows
+}
+
+#[cfg(windows)]
 fn studio_windows() -> Vec<(u32, String)> {
     use windows_sys::Win32::{Foundation::*, UI::WindowsAndMessaging::*};
     unsafe extern "system" fn collect(window: HWND, data: LPARAM) -> windows_sys::core::BOOL {

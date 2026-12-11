@@ -31,9 +31,27 @@ pub fn state_dir(root: &Path) -> Result<PathBuf> {
         .join(native::hash(root.to_string_lossy().to_lowercase())))
 }
 pub fn endpoint(root: &Path) -> Result<Endpoint> {
-    Ok(serde_json::from_slice(&fs::read(
-        state_dir(root)?.join("server.json"),
-    )?)?)
+    let ep: Endpoint = serde_json::from_slice(&fs::read(state_dir(root)?.join("server.json"))?)?;
+    // The state key folds case, which can join distinct roots on a
+    // case-sensitive volume; never route a command to another root's server.
+    ensure!(
+        same_root(&ep.root, root),
+        "The running server belongs to {}, not this folder",
+        ep.root.display()
+    );
+    Ok(ep)
+}
+#[cfg(unix)]
+fn same_root(a: &Path, b: &Path) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    match (fs::metadata(a), fs::metadata(b)) {
+        (Ok(a), Ok(b)) => (a.dev(), a.ino()) == (b.dev(), b.ino()),
+        _ => false,
+    }
+}
+#[cfg(windows)]
+fn same_root(a: &Path, b: &Path) -> bool {
+    a.to_string_lossy().to_lowercase() == b.to_string_lossy().to_lowercase()
 }
 pub async fn background(root: &Path, pid: Option<u32>) -> Result<Endpoint> {
     let dir = state_dir(root)?;

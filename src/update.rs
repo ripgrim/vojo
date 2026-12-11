@@ -122,19 +122,32 @@ fn replace(source: &Path, target: &Path) -> Result<()> {
         fs::read(source)? == fs::read(&staged)?,
         "Staged file hash differs"
     );
+    // rename(2) replaces the target atomically and a running vojo keeps its
+    // inode, so Unix never leaves the installed path empty.
+    #[cfg(unix)]
+    {
+        fs::rename(&staged, target)?;
+        Ok(())
+    }
+    #[cfg(windows)]
+    replace_with_backup(&staged, target)
+}
+
+#[cfg(windows)]
+fn replace_with_backup(staged: &Path, target: &Path) -> Result<()> {
+    let parent = target.parent().context("Missing installation directory")?;
     let backup = parent.join(format!(".vojo-old-{}", uuid::Uuid::new_v4()));
     let existed = target.exists();
     if existed {
         fs::rename(target, &backup)
             .context("Cannot move installed file; close Vojo clients and retry")?;
     }
-    if let Err(error) = fs::rename(&staged, target) {
+    if let Err(error) = fs::rename(staged, target) {
         if existed {
             fs::rename(&backup, target).context("Update failed and backup restoration failed")?;
         }
         return Err(error.into());
     }
-    #[cfg(windows)]
     if existed && fs::remove_file(&backup).is_err() {
         // Windows retains a running executable until all its users exit.
         use std::os::windows::ffi::OsStrExt;
@@ -146,11 +159,6 @@ fn replace(source: &Path, target: &Path) -> Result<()> {
                 windows_sys::Win32::Storage::FileSystem::MOVEFILE_DELAY_UNTIL_REBOOT,
             );
         }
-    }
-    #[cfg(unix)]
-    if existed {
-        // Unix keeps a running executable's inode alive after unlinking.
-        fs::remove_file(&backup)?;
     }
     Ok(())
 }

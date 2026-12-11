@@ -7,6 +7,10 @@ mod family;
 mod graph;
 mod imports;
 mod instructions;
+#[cfg(windows)]
+mod owned;
+#[cfg(not(windows))]
+#[path = "compatibility/owned_unix.rs"]
 mod owned;
 pub mod probe;
 mod vrtx;

@@ -8,13 +8,9 @@ use std::{
     collections::BTreeMap,
     fs::{self, File, OpenOptions},
     io::{Read, Write},
-    os::windows::fs::OpenOptionsExt,
     path::Path,
     process::{Command, Stdio},
     time::{Duration, Instant},
-};
-use windows_sys::Win32::Storage::FileSystem::{
-    FILE_FLAG_DELETE_ON_CLOSE, FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE,
 };
 
 const SEED: &[u8] = include_bytes!("../../tests/fixtures/compatibility.vrtx");
@@ -91,13 +87,25 @@ impl Studio {
         );
         // Windows deletes this handle's file even if the verifier terminates
         // without unwinding. Never print or include session bytes in reports.
-        let mut copied = OpenOptions::new()
-            .read(true)
-            .write(true)
-            .create_new(true)
-            .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE)
-            .custom_flags(FILE_FLAG_DELETE_ON_CLOSE)
-            .open(data.join("session.json"))?;
+        let mut options = OpenOptions::new();
+        options.read(true).write(true).create_new(true);
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::OpenOptionsExt;
+            use windows_sys::Win32::Storage::FileSystem::{
+                FILE_FLAG_DELETE_ON_CLOSE, FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE,
+            };
+            options
+                .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE)
+                .custom_flags(FILE_FLAG_DELETE_ON_CLOSE);
+        }
+        // Elsewhere the copy is owner-only and removed with the profile directory.
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(0o600);
+        }
+        let mut copied = options.open(data.join("session.json"))?;
         let copied_bytes = std::io::copy(&mut source.take(1024 * 1024 + 1), &mut copied)?;
         ensure!(
             copied_bytes <= 1024 * 1024,
@@ -221,7 +229,7 @@ mod tests {
     }
     async fn crash_verifier_parent(command: &Command, root: &Path, pid: u32) -> Result<()> {
         let temporary = std::env::temp_dir().canonicalize()?;
-        let cache = std::path::PathBuf::from(std::env::var_os("LOCALAPPDATA").unwrap())
+        let cache = crate::platform::local_data()?
             .join("Vojo/compatibility")
             .canonicalize()?;
         let before = prefixed_dirs(&temporary, "vojo-proof-")?;

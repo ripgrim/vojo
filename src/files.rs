@@ -3,7 +3,6 @@ use serde_json::{Value, json};
 use std::{
     fs::{self, File, OpenOptions},
     io::{Read, Seek, SeekFrom, Write},
-    os::windows::fs::{MetadataExt, OpenOptionsExt},
     path::{Path, PathBuf},
 };
 pub const MAX_SOURCE: usize = 1024 * 1024;
@@ -49,7 +48,9 @@ pub fn source(s: &str) -> Result<()> {
     ensure!(s.len() <= MAX_SOURCE, "Script exceeds 1 MiB");
     Ok(())
 }
+#[cfg(windows)]
 fn plain(path: &Path) -> Result<()> {
+    use std::os::windows::fs::MetadataExt;
     ensure!(
         fs::symlink_metadata(path)?.file_attributes() & 0x400 == 0,
         "Reparse points are not supported: {}",
@@ -57,6 +58,59 @@ fn plain(path: &Path) -> Result<()> {
     );
     Ok(())
 }
+#[cfg(unix)]
+fn plain(path: &Path) -> Result<()> {
+    ensure!(
+        !fs::symlink_metadata(path)?.file_type().is_symlink(),
+        "Links are not supported: {}",
+        path.display()
+    );
+    Ok(())
+}
+/// Directory handle that pins a path component while an operation runs.
+#[cfg(windows)]
+fn open_dir(path: &Path) -> std::io::Result<File> {
+    use std::os::windows::fs::OpenOptionsExt;
+    OpenOptions::new()
+        .read(true)
+        .share_mode(3)
+        .custom_flags(0x02200000)
+        .open(path)
+}
+#[cfg(unix)]
+fn open_dir(path: &Path) -> std::io::Result<File> {
+    use std::os::unix::fs::OpenOptionsExt;
+    OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW)
+        .open(path)
+}
+/// Never follow a link in the final component.
+#[cfg(windows)]
+fn no_follow(options: &mut OpenOptions, share: u32) -> &mut OpenOptions {
+    use std::os::windows::fs::OpenOptionsExt;
+    options.share_mode(share).custom_flags(0x00200000)
+}
+#[cfg(unix)]
+fn no_follow(options: &mut OpenOptions, _share: u32) -> &mut OpenOptions {
+    use std::os::unix::fs::OpenOptionsExt;
+    options.custom_flags(libc::O_NOFOLLOW)
+}
+#[cfg(unix)]
+fn check_handle(file: &File) -> Result<fs::Metadata> {
+    let info = file.metadata()?;
+    ensure!(!info.file_type().is_symlink(), "Links are not supported");
+    Ok(info)
+}
+#[cfg(unix)]
+fn links(info: &fs::Metadata) -> u64 {
+    std::os::unix::fs::MetadataExt::nlink(info)
+}
+#[cfg(windows)]
+fn links(info: &windows_sys::Win32::Storage::FileSystem::BY_HANDLE_FILE_INFORMATION) -> u64 {
+    info.nNumberOfLinks.into()
+}
+#[cfg(windows)]
 fn check_handle(
     file: &File,
 ) -> Result<windows_sys::Win32::Storage::FileSystem::BY_HANDLE_FILE_INFORMATION> {
@@ -92,11 +146,7 @@ pub fn pin(root: &Path, relative: &str, create: bool) -> Result<(PathBuf, Vec<Fi
     for (i, p) in parts.iter().enumerate() {
         name(p)?;
         plain(&at)?;
-        let directory = OpenOptions::new()
-            .read(true)
-            .share_mode(3)
-            .custom_flags(0x02200000)
-            .open(&at)?;
+        let directory = open_dir(&at)?;
         check_handle(&directory)?;
         handles.push(directory);
         at.push(p);
@@ -111,12 +161,7 @@ pub fn pin(root: &Path, relative: &str, create: bool) -> Result<(PathBuf, Vec<Fi
 }
 pub fn read(root: &Path, relative: &str, limit: usize) -> Result<Option<String>> {
     let (path, _pins) = pin(root, relative, false)?;
-    let mut file = match OpenOptions::new()
-        .read(true)
-        .share_mode(3)
-        .custom_flags(0x00200000)
-        .open(path)
-    {
+    let mut file = match no_follow(OpenOptions::new().read(true), 3).open(path) {
         Ok(f) => f,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
         Err(e) => return Err(e.into()),
@@ -133,18 +178,17 @@ pub fn cas(root: &Path, relative: &str, expected: Option<&str>, content: &str) -
     source(content)?;
     let (path, _pins) = pin(root, relative, true)?;
     let mut options = OpenOptions::new();
-    options
-        .read(true)
-        .write(true)
-        .share_mode(0)
-        .custom_flags(0x00200000);
+    no_follow(options.read(true).write(true), 0);
     if expected.is_none() {
         options.create_new(true);
     }
     let mut f = options.open(&path)?;
+    // Windows denies sharing at open; Unix writers coordinate through flock.
+    #[cfg(unix)]
+    crate::platform::lock(&f)?;
     let info = check_handle(&f)?;
     ensure!(
-        info.nNumberOfLinks == 1,
+        links(&info) == 1,
         "Hard-linked source files cannot be written"
     );
     let mut previous = String::new();
@@ -376,11 +420,11 @@ mod tests {
     fn active_writer_and_hardlinks_are_rejected() {
         let dir = tempfile::tempdir().unwrap();
         cas(dir.path(), "A.lua", None, "one").unwrap();
-        let writer = OpenOptions::new()
-            .write(true)
-            .share_mode(0)
-            .open(dir.path().join("A.lua"))
-            .unwrap();
+        let writer = crate::platform::open_exclusive(
+            OpenOptions::new().write(true),
+            &dir.path().join("A.lua"),
+        )
+        .unwrap();
         assert!(cas(dir.path(), "A.lua", Some("one"), "two").is_err());
         drop(writer);
         fs::hard_link(dir.path().join("A.lua"), dir.path().join("B.lua")).unwrap();

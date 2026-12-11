@@ -5,7 +5,6 @@ use std::{
     fs,
     io::{Cursor, Read},
     path::Path,
-    time::Duration,
 };
 
 #[derive(Deserialize)]
@@ -100,6 +99,12 @@ fn extract(bytes: &[u8], root: &Path) -> Result<()> {
             let copied =
                 std::io::copy(&mut entry.by_ref().take(256 * 1024 * 1024 + 1), &mut output)?;
             ensure!(copied == entry.size(), "Archive entry size differs");
+            // Keep the executable bit; never setuid, setgid or world-writable.
+            #[cfg(unix)]
+            if let Some(mode) = entry.unix_mode() {
+                use std::os::unix::fs::PermissionsExt;
+                output.set_permissions(fs::Permissions::from_mode(mode & 0o755))?;
+            }
             output.sync_all()?;
         }
     }
@@ -129,6 +134,7 @@ fn replace(source: &Path, target: &Path) -> Result<()> {
         }
         return Err(error.into());
     }
+    #[cfg(windows)]
     if existed && fs::remove_file(&backup).is_err() {
         // Windows retains a running executable until all its users exit.
         use std::os::windows::ffi::OsStrExt;
@@ -141,27 +147,37 @@ fn replace(source: &Path, target: &Path) -> Result<()> {
             );
         }
     }
+    #[cfg(unix)]
+    if existed {
+        // Unix keeps a running executable's inode alive after unlinking.
+        fs::remove_file(&backup)?;
+    }
     Ok(())
 }
 
+/// The release archive suffix for this build's platform.
+#[cfg(windows)]
+const PLATFORM: &str = "windows-x86_64";
+#[cfg(not(windows))]
+const PLATFORM: &str = "macos-arm64";
+
 pub async fn run() -> Result<()> {
-    use std::os::windows::fs::OpenOptionsExt;
-    let install_dir = std::path::PathBuf::from(
-        std::env::var_os("LOCALAPPDATA").context("LOCALAPPDATA is missing")?,
-    )
-    .join("Programs/Vojo");
+    use crate::install::EXE;
+    use std::time::Duration;
+    let install_dir = crate::install::install_dir()?;
     ensure!(
-        install_dir.join("vojo.exe").is_file(),
+        install_dir.join(EXE).is_file(),
         "Install Vojo first with: vojo install"
     );
-    let _lock = fs::OpenOptions::new()
-        .create(true)
-        .truncate(false)
-        .read(true)
-        .write(true)
-        .share_mode(0)
-        .open(install_dir.join("update.lock"))
-        .context("Another Vojo update is running")?;
+    let _lock = crate::platform::open_exclusive(
+        fs::OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .read(true)
+            .write(true),
+        &install_dir.join("update.lock"),
+    )
+    .context("Another Vojo update is running")?;
     let client = reqwest::Client::builder()
         .user_agent(concat!("vojo/", env!("CARGO_PKG_VERSION")))
         .timeout(Duration::from_secs(180))
@@ -183,7 +199,7 @@ pub async fn run() -> Result<()> {
         !version.is_empty() && version.bytes().all(|b| b.is_ascii_digit() || b == b'.'),
         "Invalid release version"
     );
-    let name = format!("vojo-{version}-windows-x86_64.zip");
+    let name = format!("vojo-{version}-{PLATFORM}.zip");
     let asset = |name: &str| -> Result<&str> {
         let matches: Vec<_> = release.assets.iter().filter(|a| a.name == name).collect();
         ensure!(
@@ -199,31 +215,25 @@ pub async fn run() -> Result<()> {
     println!("SHA-256 verified.");
     let stage = tempfile::tempdir()?;
     extract(&bytes, stage.path())?;
-    let target = std::path::PathBuf::from(
-        std::env::var_os("LOCALAPPDATA").context("LOCALAPPDATA is missing")?,
-    )
-    .join("Programs/Vojo");
+    let target = install_dir;
     ensure!(
-        target.join("vojo.exe").is_file(),
+        target.join(EXE).is_file(),
         "Install Vojo first with: vojo install"
     );
     let files = crate::install::release_files(stage.path())?;
     // Install notices first; replacing the executable is the final step.
-    for file in files
-        .iter()
-        .filter(|p| p.as_path() != Path::new("vojo.exe"))
-    {
+    for file in files.iter().filter(|p| p.as_path() != Path::new(EXE)) {
         let destination = target.join(file);
         fs::create_dir_all(destination.parent().unwrap())?;
         replace(&stage.path().join(file), &destination)?;
     }
-    let new_exe = fs::read(stage.path().join("vojo.exe"))?;
-    if fs::read(target.join("vojo.exe"))? == new_exe {
+    let new_exe = fs::read(stage.path().join(EXE))?;
+    if fs::read(target.join(EXE))? == new_exe {
         println!("Vojo {version} is already installed (hash matches).");
     } else {
-        replace(&stage.path().join("vojo.exe"), &target.join("vojo.exe"))?;
+        replace(&stage.path().join(EXE), &target.join(EXE))?;
         ensure!(
-            fs::read(target.join("vojo.exe"))? == new_exe,
+            fs::read(target.join(EXE))? == new_exe,
             "Installed executable differs from verified download"
         );
         println!(
@@ -255,6 +265,27 @@ mod tests {
             let temp = tempfile::tempdir().unwrap();
             assert!(extract(&bytes, temp.path()).is_err());
         }
+    }
+    #[cfg(unix)]
+    #[test]
+    fn keeps_the_executable_bit_but_drops_special_and_shared_write_bits() {
+        use std::{io::Write, os::unix::fs::PermissionsExt};
+        let mut writer = zip::ZipWriter::new(Cursor::new(Vec::new()));
+        writer
+            .start_file(
+                "vojo",
+                zip::write::FileOptions::default().unix_permissions(0o4777),
+            )
+            .unwrap();
+        writer.write_all(b"x").unwrap();
+        let bytes = writer.finish().unwrap().into_inner();
+        let temp = tempfile::tempdir().unwrap();
+        extract(&bytes, temp.path()).unwrap();
+        let mode = fs::metadata(temp.path().join("vojo"))
+            .unwrap()
+            .permissions()
+            .mode();
+        assert_eq!(mode & 0o7777, 0o755);
     }
     #[test]
     fn refuses_corruption_missing_and_duplicate_checksums() {

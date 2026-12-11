@@ -10,6 +10,11 @@ use std::{
     sync::{Arc, Mutex},
 };
 
+const DATA_VAR: &str = if cfg!(windows) {
+    "LOCALAPPDATA"
+} else {
+    "HOME"
+};
 #[derive(Clone)]
 struct Mock {
     calls: Arc<Mutex<Vec<Value>>>,
@@ -38,7 +43,14 @@ async fn start_previews_then_watches_and_remembers_folder_without_resolving_conf
         let project = temp.path().join("project with spaces");
         std::fs::create_dir(&project).unwrap();
         let root = project.canonicalize().unwrap();
-        let appdata = temp.path().join("appdata");
+        // Vojo keeps its data in %LOCALAPPDATA% on Windows and under
+        // $HOME/Library/Application Support on macOS.
+        let home = temp.path().join("appdata");
+        let appdata = if cfg!(windows) {
+            home.clone()
+        } else {
+            home.join("Library/Application Support")
+        };
         let key = format!(
             "{:x}",
             Sha256::digest(root.to_string_lossy().to_lowercase())
@@ -64,14 +76,14 @@ async fn start_previews_then_watches_and_remembers_folder_without_resolving_conf
             axum::serve(listener, app).await.unwrap();
         });
         let cwd = temp.path().to_owned();
-        let data = appdata.clone();
+        let data = home.clone();
         let output = tokio::task::spawn_blocking(move || {
             Command::new(env!("CARGO_BIN_EXE_vojo"))
                 .arg("start")
                 .arg(project)
                 .args(["--pid", "123", "--yes"])
                 .current_dir(cwd)
-                .env("LOCALAPPDATA", data)
+                .env(DATA_VAR, data)
                 .stdin(Stdio::null())
                 .output()
                 .unwrap()
@@ -117,7 +129,7 @@ async fn start_previews_then_watches_and_remembers_folder_without_resolving_conf
                 Command::new(env!("CARGO_BIN_EXE_vojo"))
                     .arg("status")
                     .current_dir(cwd)
-                    .env("LOCALAPPDATA", appdata)
+                    .env(DATA_VAR, home)
                     .output()
                     .unwrap()
             })

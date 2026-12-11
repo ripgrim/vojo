@@ -91,16 +91,50 @@ fn no_follow(options: &mut OpenOptions, share: u32) -> &mut OpenOptions {
     use std::os::windows::fs::OpenOptionsExt;
     options.share_mode(share).custom_flags(0x00200000)
 }
+/// O_NONBLOCK keeps a FIFO or device from stalling the open; it has no effect
+/// on regular files, and check_handle rejects everything else.
 #[cfg(unix)]
 fn no_follow(options: &mut OpenOptions, _share: u32) -> &mut OpenOptions {
     use std::os::unix::fs::OpenOptionsExt;
-    options.custom_flags(libc::O_NOFOLLOW)
+    options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
 }
 #[cfg(unix)]
 fn check_handle(file: &File) -> Result<fs::Metadata> {
     let info = file.metadata()?;
-    ensure!(!info.file_type().is_symlink(), "Links are not supported");
+    ensure!(
+        info.is_file() || info.is_dir(),
+        "Only regular files and folders are supported"
+    );
     Ok(info)
+}
+/// Where an open descriptor really is, as the kernel resolved it.
+#[cfg(unix)]
+fn real_path(file: &File) -> Result<PathBuf> {
+    use std::os::{fd::AsRawFd, unix::ffi::OsStrExt};
+    let mut buffer = [0u8; libc::PATH_MAX as usize];
+    ensure!(
+        unsafe { libc::fcntl(file.as_raw_fd(), libc::F_GETPATH, buffer.as_mut_ptr()) } != -1,
+        "Cannot inspect file location"
+    );
+    let end = buffer.iter().position(|b| *b == 0).unwrap_or(buffer.len());
+    Ok(PathBuf::from(std::ffi::OsStr::from_bytes(&buffer[..end])))
+}
+/// Unix directory handles do not stop renames, so a folder in the path could
+/// be swapped for a link after it was pinned. Confirm the opened file is still
+/// inside the project root handle. (Windows handles deny the rename instead.)
+#[cfg(unix)]
+fn contained(file: &File, pins: &[File]) -> Result<()> {
+    use anyhow::Context;
+    let root = real_path(pins.first().context("Missing root handle")?)?;
+    ensure!(
+        real_path(file)?.starts_with(&root),
+        "Path left the project folder while it was being opened"
+    );
+    Ok(())
+}
+#[cfg(windows)]
+fn contained(_file: &File, _pins: &[File]) -> Result<()> {
+    Ok(())
 }
 #[cfg(unix)]
 fn links(info: &fs::Metadata) -> u64 {
@@ -160,13 +194,15 @@ pub fn pin(root: &Path, relative: &str, create: bool) -> Result<(PathBuf, Vec<Fi
     Ok((at, handles))
 }
 pub fn read(root: &Path, relative: &str, limit: usize) -> Result<Option<String>> {
-    let (path, _pins) = pin(root, relative, false)?;
+    let (path, pins) = pin(root, relative, false)?;
     let mut file = match no_follow(OpenOptions::new().read(true), 3).open(path) {
         Ok(f) => f,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
         Err(e) => return Err(e.into()),
     };
+    ensure!(file.metadata()?.is_file(), "Not a regular file: {relative}");
     check_handle(&file)?;
+    contained(&file, &pins)?;
     let mut bytes = Vec::new();
     (&mut file)
         .take((limit + 1) as u64)
@@ -176,7 +212,7 @@ pub fn read(root: &Path, relative: &str, limit: usize) -> Result<Option<String>>
 }
 pub fn cas(root: &Path, relative: &str, expected: Option<&str>, content: &str) -> Result<()> {
     source(content)?;
-    let (path, _pins) = pin(root, relative, true)?;
+    let (path, pins) = pin(root, relative, true)?;
     let mut options = OpenOptions::new();
     no_follow(options.read(true).write(true), 0);
     if expected.is_none() {
@@ -186,7 +222,9 @@ pub fn cas(root: &Path, relative: &str, expected: Option<&str>, content: &str) -
     // Windows denies sharing at open; Unix writers coordinate through flock.
     #[cfg(unix)]
     crate::platform::lock(&f)?;
+    ensure!(f.metadata()?.is_file(), "Not a regular file: {relative}");
     let info = check_handle(&f)?;
+    contained(&f, &pins)?;
     ensure!(
         links(&info) == 1,
         "Hard-linked source files cannot be written"
@@ -206,8 +244,9 @@ pub fn cas(root: &Path, relative: &str, expected: Option<&str>, content: &str) -
     Ok(())
 }
 pub fn json_write(root: &Path, relative: &str, value: &Value) -> Result<()> {
-    let (path, _pins) = pin(root, relative, true)?;
+    let (path, pins) = pin(root, relative, true)?;
     let mut temp = tempfile::NamedTempFile::new_in(path.parent().unwrap())?;
+    contained(temp.as_file(), &pins)?;
     serde_json::to_writer_pretty(&mut temp, value)?;
     temp.flush()?;
     temp.as_file().sync_all()?;
@@ -415,6 +454,25 @@ mod tests {
             "two",
         )
         .unwrap();
+    }
+    #[cfg(unix)]
+    #[test]
+    fn fifos_do_not_block_and_files_outside_the_root_are_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        let fifo = std::ffi::CString::new(dir.path().join("pipe.lua").to_string_lossy().as_bytes())
+            .unwrap();
+        assert_eq!(unsafe { libc::mkfifo(fifo.as_ptr(), 0o600) }, 0);
+        // Would hang forever waiting for a writer without O_NONBLOCK.
+        assert!(read(dir.path(), "pipe.lua", MAX_SOURCE).is_err());
+        assert!(cas(dir.path(), "pipe.lua", Some(""), "x").is_err());
+        let outside = tempfile::tempdir().unwrap();
+        fs::write(outside.path().join("A.lua"), "x").unwrap();
+        let root = open_dir(&dir.path().canonicalize().unwrap()).unwrap();
+        let file = File::open(outside.path().join("A.lua")).unwrap();
+        assert!(contained(&file, &[root]).is_err());
+        fs::write(dir.path().join("B.lua"), "x").unwrap();
+        let inside = File::open(dir.path().join("B.lua")).unwrap();
+        assert!(contained(&inside, &[open_dir(dir.path()).unwrap()]).is_ok());
     }
     #[test]
     fn active_writer_and_hardlinks_are_rejected() {

@@ -5,10 +5,20 @@ set -euo pipefail
 archive=${1:?usage: test-package.sh <archive.zip> [--test-install]}
 test_install=${2:-}
 root=$(mktemp -d "${TMPDIR:-/tmp}/vojo-package-XXXXXX")
-trap 'rm -rf "$root"' EXIT
+pid=
+# On any failure, stop the server this test started before deleting its files.
+cleanup() {
+    if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; then
+        "$exe" stop --root "$root/project" >/dev/null 2>&1 || kill "$pid" 2>/dev/null || true
+        for _ in $(seq 1 50); do kill -0 "$pid" 2>/dev/null || break; sleep 0.1; done
+        kill -9 "$pid" 2>/dev/null || true
+    fi
+    rm -rf "$root"
+}
+trap cleanup EXIT
+exe="$root/bin/vojo"
 mkdir -p "$root/bin" "$root/project" "$root/home"
 unzip -q "$archive" -d "$root/bin"
-exe="$root/bin/vojo"
 export HOME="$root/home"
 export PATH=/usr/bin:/bin:/usr/sbin:/sbin
 "$exe" --version

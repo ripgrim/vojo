@@ -12,10 +12,7 @@ pub enum Client {
 }
 
 fn preferences() -> Result<PathBuf> {
-    Ok(
-        PathBuf::from(std::env::var_os("LOCALAPPDATA").context("LOCALAPPDATA is missing")?)
-            .join("Vojo"),
-    )
+    Ok(crate::platform::local_data()?.join("Vojo"))
 }
 
 fn recent() -> Result<Vec<PathBuf>> {
@@ -96,14 +93,25 @@ fn choose_root() -> Result<Option<PathBuf>> {
             }
         );
     }
-    println!("  B. Browse for a folder (or create one)\n  Q. Cancel");
+    if cfg!(windows) {
+        println!("  B. Browse for a folder (or create one)");
+    }
+    println!("  Q. Cancel");
     loop {
-        let answer = ask("Folder [1], B, or a path: ")?;
+        let answer = ask(if cfg!(windows) {
+            "Folder [1], B, or a path: "
+        } else {
+            "Folder [1] or a path: "
+        })?;
         if answer.eq_ignore_ascii_case("q") {
             return Ok(None);
         }
         if answer.eq_ignore_ascii_case("b") {
-            return browse_folder();
+            if cfg!(windows) {
+                return browse_folder();
+            }
+            println!("Folder browsing is not available on macOS; type a folder path.");
+            continue;
         }
         let answer = if answer.is_empty() { "1" } else { &answer };
         if let Ok(n) = answer.parse::<usize>() {
@@ -116,10 +124,23 @@ fn choose_root() -> Result<Option<PathBuf>> {
                 return Ok(Some(files::root(&path)?));
             }
         }
-        println!("Choose a listed number, B, or an existing folder path.");
+        println!(
+            "{}",
+            if cfg!(windows) {
+                "Choose a listed number, B, or an existing folder path."
+            } else {
+                "Choose a listed number or an existing folder path."
+            }
+        );
     }
 }
 
+#[cfg(not(windows))]
+fn browse_folder() -> Result<Option<PathBuf>> {
+    Err(crate::platform::unsupported("The folder picker"))
+}
+
+#[cfg(windows)]
 fn browse_folder() -> Result<Option<PathBuf>> {
     // The Windows folder dialog runs on its own STA thread; no terminal UI runtime.
     std::thread::spawn(|| -> Result<Option<PathBuf>> {
@@ -159,6 +180,21 @@ fn browse_folder() -> Result<Option<PathBuf>> {
     .map_err(|_| anyhow::anyhow!("Folder picker failed"))?
 }
 
+/// macOS has no portable window enumeration without extra permissions; list
+/// Studio processes instead. Attaching stays refused until the port is verified.
+#[cfg(not(windows))]
+fn studio_windows() -> Vec<(u32, String)> {
+    let mut rows: Vec<(u32, String)> = native::processes()
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|p| Some((p["pid"].as_u64()? as u32, "Vortex Studio".to_owned())))
+        .collect();
+    rows.sort();
+    rows
+}
+
+#[cfg(windows)]
 fn studio_windows() -> Vec<(u32, String)> {
     use windows_sys::Win32::{Foundation::*, UI::WindowsAndMessaging::*};
     unsafe extern "system" fn collect(window: HWND, data: LPARAM) -> windows_sys::core::BOOL {

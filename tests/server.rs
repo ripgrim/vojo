@@ -2,10 +2,28 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::{
     io::{BufRead, BufReader, Write},
-    os::windows::process::CommandExt,
     process::{Child, Command, Stdio},
     time::Duration,
 };
+/// Start without a console window on Windows; a no-op elsewhere.
+fn vojo() -> Command {
+    #[allow(unused_mut)]
+    let mut command = Command::new(env!("CARGO_BIN_EXE_vojo"));
+    #[cfg(windows)]
+    std::os::windows::process::CommandExt::creation_flags(&mut command, 0x08000000);
+    command
+}
+fn local_data() -> std::path::PathBuf {
+    #[cfg(windows)]
+    {
+        std::path::PathBuf::from(std::env::var_os("LOCALAPPDATA").unwrap())
+    }
+    #[cfg(not(windows))]
+    {
+        std::path::PathBuf::from(std::env::var_os("HOME").unwrap())
+            .join("Library/Application Support")
+    }
+}
 struct ChildGuard(Child);
 impl Drop for ChildGuard {
     fn drop(&mut self) {
@@ -21,14 +39,11 @@ async fn transports_authentication_and_shared_lifetime() {
         "{:x}",
         Sha256::digest(root.to_string_lossy().to_lowercase().as_bytes())
     );
-    let state = std::path::PathBuf::from(std::env::var_os("LOCALAPPDATA").unwrap())
-        .join("Vojo")
-        .join(key);
+    let state = local_data().join("Vojo").join(key);
     let mut child = ChildGuard(
-        Command::new(env!("CARGO_BIN_EXE_vojo"))
+        vojo()
             .args(["serve", "--root"])
             .arg(&root)
-            .creation_flags(0x08000000)
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::piped())
@@ -83,10 +98,9 @@ async fn transports_authentication_and_shared_lifetime() {
         response.status()
     );
     assert!(response.text().await.unwrap().contains("vojo"));
-    let mut adapter = Command::new(env!("CARGO_BIN_EXE_vojo"))
+    let mut adapter = vojo()
         .args(["mcp", "--root"])
         .arg(&root)
-        .creation_flags(0x08000000)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -139,10 +153,9 @@ async fn transports_authentication_and_shared_lifetime() {
             .is_success(),
         "Closing MCP must leave server running"
     );
-    let second = Command::new(env!("CARGO_BIN_EXE_vojo"))
+    let second = vojo()
         .args(["serve", "--root"])
         .arg(&root)
-        .creation_flags(0x08000000)
         .output()
         .unwrap();
     assert!(

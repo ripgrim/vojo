@@ -1,11 +1,14 @@
 use anyhow::{Context, Result, ensure};
 use std::path::Path;
+#[cfg(windows)]
 use windows_sys::Win32::{Foundation::*, System::Registry::*, UI::WindowsAndMessaging::*};
 
+#[cfg(windows)]
 fn wide(s: &str) -> Vec<u16> {
     s.encode_utf16().chain(Some(0)).collect()
 }
 
+#[cfg(windows)]
 fn append_path(existing: &str, directory: &str) -> String {
     if existing.split(';').any(|p| {
         p.trim()
@@ -22,6 +25,7 @@ fn append_path(existing: &str, directory: &str) -> String {
     }
 }
 
+#[cfg(windows)]
 fn user_path() -> Result<(String, u32)> {
     let mut size = 0;
     let mut kind = REG_EXPAND_SZ;
@@ -64,12 +68,41 @@ fn user_path() -> Result<(String, u32)> {
     Ok((String::from_utf16(&bytes[..end])?, kind))
 }
 
+/// The executable's name inside a release archive and an installation.
+#[cfg(windows)]
+pub(crate) const EXE: &str = "vojo.exe";
+#[cfg(not(windows))]
+pub(crate) const EXE: &str = "vojo";
+#[cfg(windows)]
+const NATIVE_BUILD: &str = "native-build.json";
+#[cfg(not(windows))]
+const NATIVE_BUILD: &str = "native-build-macos-arm64.json";
+
+/// Where `vojo install` puts the release: `%LOCALAPPDATA%\Programs\Vojo` on
+/// Windows and `~/.local/share/vojo` on macOS.
+pub(crate) fn install_dir() -> Result<std::path::PathBuf> {
+    #[cfg(windows)]
+    {
+        Ok(crate::platform::local_data()?.join("Programs").join("Vojo"))
+    }
+    #[cfg(not(windows))]
+    {
+        Ok(home()?.join(".local/share/vojo"))
+    }
+}
+#[cfg(not(windows))]
+fn home() -> Result<std::path::PathBuf> {
+    Ok(std::path::PathBuf::from(
+        std::env::var_os("HOME").context("HOME is missing")?,
+    ))
+}
+
 pub(crate) fn release_files(from: &Path) -> Result<Vec<std::path::PathBuf>> {
     let files = [
-        "vojo.exe",
+        EXE,
         "LICENSE",
         "THIRD-PARTY-NOTICES",
-        "native-build.json",
+        NATIVE_BUILD,
         "RUST-LICENSES.json",
         "licenses/Frida-wxWindows.txt",
         "licenses/LGPL-2.0.txt",
@@ -100,6 +133,21 @@ fn copy_release(from: &Path, to: &Path) -> Result<()> {
         if destination.is_file() && std::fs::read(&source)? == std::fs::read(&destination)? {
             continue;
         }
+        // Unix: never rewrite a file in place. A running vojo keeps its old
+        // inode, and macOS kills processes whose signed pages change.
+        #[cfg(unix)]
+        {
+            let parent = destination.parent().context("Missing destination folder")?;
+            let staged = tempfile::Builder::new()
+                .prefix(".vojo-install-")
+                .tempfile_in(parent)?;
+            std::fs::copy(&source, staged.path())?;
+            staged
+                .persist(&destination)
+                .with_context(|| format!("Cannot install {}", destination.display()))?;
+            continue;
+        }
+        #[cfg(windows)]
         std::fs::copy(source, &destination).with_context(|| {
             format!(
                 "Cannot update {}. Stop Vojo and close connected MCP clients before updating",
@@ -110,13 +158,64 @@ fn copy_release(from: &Path, to: &Path) -> Result<()> {
     Ok(())
 }
 
+/// macOS: copy the release to ~/.local/share/vojo and link ~/.local/bin/vojo
+/// to it. Nothing outside the user's home changes and no shell profile is
+/// edited; the user is told how to add ~/.local/bin to PATH if needed.
+#[cfg(not(windows))]
 pub fn install() -> Result<()> {
     let exe = std::env::current_exe()?;
-    let directory = std::path::PathBuf::from(
-        std::env::var_os("LOCALAPPDATA").context("LOCALAPPDATA is missing")?,
-    )
-    .join("Programs")
-    .join("Vojo");
+    let directory = install_dir()?;
+    copy_release(
+        exe.parent().context("Executable has no directory")?,
+        &directory,
+    )?;
+    let bin = home()?.join(".local/bin");
+    std::fs::create_dir_all(&bin)?;
+    let link = bin.join("vojo");
+    let target = directory.join(EXE);
+    match std::fs::symlink_metadata(&link) {
+        Ok(meta) if meta.file_type().is_symlink() => {
+            if std::fs::read_link(&link)? != target {
+                ensure!(
+                    std::fs::read_link(&link)?.starts_with(&directory),
+                    "{} links elsewhere; remove it and run install again",
+                    link.display()
+                );
+                std::fs::remove_file(&link)?;
+                std::os::unix::fs::symlink(&target, &link)?;
+            }
+        }
+        Ok(_) => anyhow::bail!(
+            "{} already exists and is not Vojo's link; remove it and run install again",
+            link.display()
+        ),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            std::os::unix::fs::symlink(&target, &link)?;
+        }
+        Err(e) => return Err(e.into()),
+    }
+    println!(
+        "Installed to {}\nLinked {}",
+        directory.display(),
+        link.display()
+    );
+    let on_path =
+        std::env::var_os("PATH").is_some_and(|path| std::env::split_paths(&path).any(|p| p == bin));
+    if on_path {
+        println!("Open a new terminal and run: vojo");
+    } else {
+        println!(
+            "{} is not on your PATH. Add this line to ~/.zprofile, then open a new terminal:\n  export PATH=\"$HOME/.local/bin:$PATH\"",
+            bin.display()
+        );
+    }
+    Ok(())
+}
+
+#[cfg(windows)]
+pub fn install() -> Result<()> {
+    let exe = std::env::current_exe()?;
+    let directory = install_dir()?;
     let (previous, kind) = user_path()?;
     let updated = append_path(&previous, &directory.to_string_lossy());
     ensure!(
@@ -165,6 +264,7 @@ pub fn install() -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(windows)]
     #[test]
     fn path_install_preserves_variables_and_does_not_duplicate_entries() {
         assert_eq!(

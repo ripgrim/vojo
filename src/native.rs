@@ -58,12 +58,17 @@ unsafe extern "C" {
     ) -> u64;
     fn g_signal_handler_disconnect(object: Ptr, id: u64);
 }
+/// Studio's process name as the OS reports it.
+#[cfg(windows)]
+const STUDIO_PROCESS: &str = "VortexStudio.exe";
+#[cfg(not(windows))]
+const STUDIO_PROCESS: &str = "VortexStudio";
 pub fn hash(bytes: impl AsRef<[u8]>) -> String {
     format!("{:x}", Sha256::digest(bytes.as_ref()))
 }
 pub fn processes() -> Value {
     let system = sysinfo::System::new_all();
-    json!(system.processes().iter().filter(|(_, p)| p.name().eq_ignore_ascii_case("VortexStudio.exe")).map(|(id,p)| json!({"pid":id.as_u32(), "exe":p.exe(), "name":p.name().to_string_lossy(), "started":p.start_time()})).collect::<Vec<_>>())
+    json!(system.processes().iter().filter(|(_, p)| p.name().eq_ignore_ascii_case(STUDIO_PROCESS)).map(|(id,p)| json!({"pid":id.as_u32(), "exe":p.exe(), "name":p.name().to_string_lossy(), "started":p.start_time()})).collect::<Vec<_>>())
 }
 pub(crate) fn identity(pid: u32) -> Result<(std::path::PathBuf, u64)> {
     let system = sysinfo::System::new_all();
@@ -71,7 +76,7 @@ pub(crate) fn identity(pid: u32) -> Result<(std::path::PathBuf, u64)> {
         .process(sysinfo::Pid::from_u32(pid))
         .ok_or_else(|| anyhow::anyhow!("Studio PID no longer exists"))?;
     ensure!(
-        p.name().eq_ignore_ascii_case("VortexStudio.exe"),
+        p.name().eq_ignore_ascii_case(STUDIO_PROCESS),
         "PID is not Vortex Studio"
     );
     Ok((
@@ -130,6 +135,10 @@ impl Bridge {
         pid: u32,
         guards: Option<&crate::compatibility::probe::ProbeCandidate>,
     ) -> Result<Self> {
+        // No macOS build is verified yet: refuse before touching the process.
+        if cfg!(not(windows)) {
+            bail!("Attaching to Studio (PID {pid}) is not yet supported on macOS");
+        }
         let before = identity(pid)?;
         let original = if guards.is_none() {
             Some(crate::compatibility::verify(&before.0)?)

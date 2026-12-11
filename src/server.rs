@@ -13,7 +13,6 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
     fs::{self, File, OpenOptions},
-    os::windows::{fs::OpenOptionsExt, process::CommandExt},
     path::{Path, PathBuf},
     sync::{Arc, mpsc},
     time::{Duration, Instant},
@@ -27,17 +26,32 @@ pub struct Endpoint {
     pub root: PathBuf,
 }
 pub fn state_dir(root: &Path) -> Result<PathBuf> {
-    Ok(PathBuf::from(
-        std::env::var_os("LOCALAPPDATA")
-            .ok_or_else(|| anyhow::anyhow!("LOCALAPPDATA is missing"))?,
-    )
-    .join("Vojo")
-    .join(native::hash(root.to_string_lossy().to_lowercase())))
+    Ok(crate::platform::local_data()?
+        .join("Vojo")
+        .join(native::hash(root.to_string_lossy().to_lowercase())))
 }
 pub fn endpoint(root: &Path) -> Result<Endpoint> {
-    Ok(serde_json::from_slice(&fs::read(
-        state_dir(root)?.join("server.json"),
-    )?)?)
+    let ep: Endpoint = serde_json::from_slice(&fs::read(state_dir(root)?.join("server.json"))?)?;
+    // The state key folds case, which can join distinct roots on a
+    // case-sensitive volume; never route a command to another root's server.
+    ensure!(
+        same_root(&ep.root, root),
+        "The running server belongs to {}, not this folder",
+        ep.root.display()
+    );
+    Ok(ep)
+}
+#[cfg(unix)]
+fn same_root(a: &Path, b: &Path) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    match (fs::metadata(a), fs::metadata(b)) {
+        (Ok(a), Ok(b)) => (a.dev(), a.ino()) == (b.dev(), b.ino()),
+        _ => false,
+    }
+}
+#[cfg(windows)]
+fn same_root(a: &Path, b: &Path) -> bool {
+    a.to_string_lossy().to_lowercase() == b.to_string_lossy().to_lowercase()
 }
 pub async fn background(root: &Path, pid: Option<u32>) -> Result<Endpoint> {
     let dir = state_dir(root)?;
@@ -73,7 +87,22 @@ pub async fn running(root: &Path) -> Option<Endpoint> {
         .ok()?;
     response.status().is_success().then_some(ep)
 }
+#[cfg(unix)]
 pub(crate) fn private_dir(path: &Path) -> Result<()> {
+    use std::os::unix::fs::{MetadataExt, PermissionsExt};
+    fs::create_dir_all(path)?;
+    let meta = fs::symlink_metadata(path)?;
+    ensure!(
+        meta.is_dir() && meta.uid() == unsafe { libc::geteuid() },
+        "Server credential directory is not owned by the current user"
+    );
+    fs::set_permissions(path, fs::Permissions::from_mode(0o700))
+        .map_err(|_| anyhow::anyhow!("Cannot restrict server credential directory"))?;
+    Ok(())
+}
+#[cfg(windows)]
+pub(crate) fn private_dir(path: &Path) -> Result<()> {
+    use std::os::windows::process::CommandExt;
     fs::create_dir_all(path)?;
     let user = std::process::Command::new("whoami.exe")
         .args(["/user", "/fo", "csv", "/nh"])
@@ -103,13 +132,14 @@ pub(crate) fn private_dir(path: &Path) -> Result<()> {
     Ok(())
 }
 fn exclusive(path: &Path) -> Result<File> {
-    Ok(OpenOptions::new()
-        .create(true)
-        .truncate(false)
-        .read(true)
-        .write(true)
-        .share_mode(0)
-        .open(path)?)
+    Ok(crate::platform::open_exclusive(
+        OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .read(true)
+            .write(true),
+        path,
+    )?)
 }
 struct Work {
     method: String,
@@ -178,7 +208,7 @@ fn worker(
                 engine.bridge.is_none(),
                 "Disconnect the current Studio connection first"
             );
-            let dir = PathBuf::from(std::env::var_os("LOCALAPPDATA").unwrap()).join("Vojo");
+            let dir = crate::platform::local_data()?.join("Vojo");
             fs::create_dir_all(&dir)?;
             let lock = exclusive(&dir.join(format!("studio-{pid}.lock")))
                 .map_err(|_| anyhow::anyhow!("Another Vojo server owns this Studio process"))?;

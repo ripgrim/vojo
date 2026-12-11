@@ -8,7 +8,6 @@ use sha2::{Digest, Sha256};
 use std::{
     fs::{File, OpenOptions},
     io::Read,
-    os::windows::fs::OpenOptionsExt,
     path::PathBuf,
     process::{Command, Stdio},
     sync::OnceLock,
@@ -22,6 +21,10 @@ struct Receipt {
     artifact: Verified,
     proof: Value,
 }
+#[cfg(windows)]
+const NATIVE_BUILD: &str = include_str!("../../native-build.json");
+#[cfg(not(windows))]
+const NATIVE_BUILD: &str = include_str!("../../native-build-macos-arm64.json");
 pub(super) fn verifier_id() -> &'static str {
     static ID: OnceLock<String> = OnceLock::new();
     ID.get_or_init(|| {
@@ -33,7 +36,7 @@ pub(super) fn verifier_id() -> &'static str {
             include_str!("../main.rs"),
             include_str!("../server.rs"),
             include_str!("../launch.rs"),
-            include_str!("../../native-build.json"),
+            NATIVE_BUILD,
             include_str!("../compatibility.rs"),
             include_str!("../native.rs"),
             include_str!("../engine.rs"),
@@ -66,10 +69,7 @@ pub(super) fn verifier_id() -> &'static str {
     })
 }
 fn directory() -> Result<PathBuf> {
-    Ok(
-        PathBuf::from(std::env::var_os("LOCALAPPDATA").context("LOCALAPPDATA is missing")?)
-            .join("Vojo/compatibility"),
-    )
+    Ok(crate::platform::local_data()?.join("Vojo/compatibility"))
 }
 fn key(hash: &str) -> Result<String> {
     ensure!(
@@ -149,7 +149,22 @@ fn validate_receipt(receipt: Receipt, hash: &str) -> Result<Verified> {
     Ok(receipt.artifact)
 }
 
+/// Studio's own login session, which disposable verification copies.
+#[cfg(windows)]
+fn studio_session() -> Result<PathBuf> {
+    Ok(crate::platform::local_data()?.join("VortexStudio/session.json"))
+}
+#[cfg(not(windows))]
+fn studio_session() -> Result<PathBuf> {
+    Err(crate::platform::unsupported(
+        "Disposable Studio verification",
+    ))
+}
 pub(crate) async fn ensure_for_pid(pid: u32) -> Result<()> {
+    // No macOS build is verified yet: refuse before inspecting the process.
+    if cfg!(not(windows)) {
+        anyhow::bail!("Attaching to Studio (PID {pid}) is not yet supported on macOS");
+    }
     let before = crate::native::identity(pid)?;
     let path = before.0.clone();
     let hash =
@@ -163,16 +178,16 @@ pub(crate) async fn ensure_for_pid(pid: u32) -> Result<()> {
     let lock_path = root.join(format!("{}.lock", key(&hash)?));
     let deadline = Instant::now() + Duration::from_secs(360);
     let _lock = loop {
-        match OpenOptions::new()
-            .create(true)
-            .truncate(false)
-            .read(true)
-            .write(true)
-            .share_mode(0)
-            .open(&lock_path)
-        {
+        match crate::platform::open_exclusive(
+            OpenOptions::new()
+                .create(true)
+                .truncate(false)
+                .read(true)
+                .write(true),
+            &lock_path,
+        ) {
             Ok(file) => break file,
-            Err(error) if matches!(error.raw_os_error(), Some(32 | 33)) => {
+            Err(error) if crate::platform::contended(&error) => {
                 if load(&hash).is_ok() {
                     return Ok(());
                 }
@@ -188,9 +203,7 @@ pub(crate) async fn ensure_for_pid(pid: u32) -> Result<()> {
     if load(&hash).is_ok() {
         return Ok(());
     }
-    let session =
-        PathBuf::from(std::env::var_os("LOCALAPPDATA").context("LOCALAPPDATA is missing")?)
-            .join("VortexStudio/session.json");
+    let session = studio_session()?;
     ensure!(
         session.is_file(),
         "Open Studio from the Vortex website first; disposable verification needs its local session"

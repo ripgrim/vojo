@@ -5,6 +5,7 @@ set -euo pipefail
 repo=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 cd "$repo"
 target=aarch64-apple-darwin
+[ "$(uname -s)-$(uname -m)" = Darwin-arm64 ] || { echo "package.sh builds on macOS arm64 only" >&2; exit 1; }
 package_version=$(cargo metadata --locked --no-deps --format-version 1 |
     python3 -I -c 'import json,sys; print(next(p["version"] for p in json.load(sys.stdin)["packages"] if p["name"]=="vojo"))')
 version=${1:-$package_version}
@@ -14,8 +15,10 @@ dist="$repo/dist"
 stage="$dist/$name"
 [ ! -e "$stage" ] || { echo "Package directory already exists: $stage" >&2; exit 1; }
 mkdir -p "$stage"
-cargo build --release --locked --target "$target"
-cp "target/$target/release/vojo" "$stage/vojo"
+# The host build is aarch64-apple-darwin, so this reuses the binary that
+# cargo test --release already built instead of compiling a second copy.
+cargo build --release --locked
+cp target/release/vojo "$stage/vojo"
 # The arm64 kernel only runs signed code; re-apply an ad-hoc signature after strip.
 codesign --force --sign - "$stage/vojo"
 codesign --verify --strict "$stage/vojo"

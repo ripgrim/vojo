@@ -2,7 +2,6 @@ name: Build and release
 on:
   push:
     branches: [main]
-    tags: ['v*']
   pull_request:
   workflow_dispatch:
 
@@ -11,7 +10,9 @@ permissions:
 
 concurrency:
   group: build-${{ github.ref }}
-  cancel-in-progress: false
+  # A newer push to a PR supersedes its older run; main runs always finish
+  # because release.yml publishes their archives.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   build:
@@ -26,6 +27,7 @@ jobs:
         run: |
           rustup toolchain install 1.99.1 --profile minimal --component rustfmt --component clippy
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - name: Prepare pinned Frida devkit
         run: ./scripts/setup-native.ps1
       - name: Check formatting and lint
@@ -41,14 +43,10 @@ jobs:
           cargo test --release --locked
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
       - name: Package executable and licenses
-        env:
-          TAG: ${{ github.ref_name }}
-          REF_TYPE: ${{ github.ref_type }}
         run: |
           cargo install cargo-bundle-licenses --version 5.0.0 --locked
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          if ($env:REF_TYPE -eq 'tag') { ./scripts/package.ps1 -Version $env:TAG.TrimStart('v') }
-          else { ./scripts/package.ps1 }
+          ./scripts/package.ps1
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: vojo-windows-x86_64
@@ -96,12 +94,9 @@ jobs:
           node --test tests/bindings.test.cjs
           cargo test --release --locked
       - name: Package executable and licenses
-        env:
-          TAG: ${{ github.ref_name }}
-          REF_TYPE: ${{ github.ref_type }}
         run: |
           cargo install cargo-bundle-licenses --version 5.0.0 --locked
-          if [ "$REF_TYPE" = tag ]; then ./scripts/package.sh "${TAG#v}"; else ./scripts/package.sh; fi
+          ./scripts/package.sh
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: vojo-macos-arm64
@@ -124,38 +119,3 @@ jobs:
         run: |
           (cd dist && shasum -a 256 -c SHA256SUMS)
           ./scripts/test-package.sh dist/*.zip --test-install
-
-  release:
-    if: startsWith(github.ref, 'refs/tags/v')
-    needs: [build, smoke, build-macos, smoke-macos]
-    runs-on: ubuntu-24.04
-    timeout-minutes: 5
-    permissions:
-      contents: write
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-        with:
-          sparse-checkout: .github/release-notes.md
-          sparse-checkout-cone-mode: false
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
-        with:
-          name: vojo-windows-x86_64
-          path: windows
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
-        with:
-          name: vojo-macos-arm64
-          path: macos
-      - name: Create draft release
-        env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
-          TAG: ${{ github.ref_name }}
-        run: |
-          set -euo pipefail
-          mkdir dist
-          cp windows/*.zip macos/*.zip dist/
-          # One SHA256SUMS lists every archive; vojo update picks its own line.
-          cat windows/SHA256SUMS macos/SHA256SUMS | tr -d '\r' > dist/SHA256SUMS
-          (cd dist && sha256sum -c SHA256SUMS)
-          sed "s/{version}/${TAG#v}/g" .github/release-notes.md > notes.md
-          gh release create "$TAG" dist/* --verify-tag --draft --title "Vojo $TAG" --notes-file notes.md

@@ -1,0 +1,25 @@
+examples/pulse/THIRD-PARTY.txt
+  s_1541bd4f9e9edb::t_3bf4c1d365c5c7 147
+examples/pulse/tools/editor.ps1
+  s_1541bd4f9e9edb::t_a959eea785416a 4,11
+examples/pulse/tools/luaux-lsp.patch
+  s_1541bd4f9e9edb::t_fe08c925466ff5 1-34,36,39,45,47,52-54,70-72,84-331,336-337,356,358,361-362,371-380,389-391,400-402,411,420-589
+examples/pulse/tools/setup-editor.ps1
+  s_1541bd4f9e9edb::t_c8a12e13133716 38-41,55
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "f1f227c07e69d43929e548d41a98cdf8828d366d",
+  "prompts": {},
+  "sessions": {
+    "s_1541bd4f9e9edb": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a29d2c-37b2-7472-a11b-05f8b0017019",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "grim <75869731+ripgrim@users.noreply.github.com>"
+    }
+  }
+}

@@ -1,0 +1,19 @@
+src/engine.rs
+  s_1541bd4f9e9edb::t_612ca160264ae2 161-164,294-355,359-367,369-388,739-740,748-756,860-943
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "5a12d0b1c5eb08daa3ffbadeaaddb1a6367d15e5",
+  "prompts": {},
+  "sessions": {
+    "s_1541bd4f9e9edb": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a29d2c-37b2-7472-a11b-05f8b0017019",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "grim <75869731+ripgrim@users.noreply.github.com>"
+    }
+  }
+}

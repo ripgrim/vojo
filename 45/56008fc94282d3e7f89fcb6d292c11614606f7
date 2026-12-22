@@ -1,0 +1,21 @@
+.github/workflows/build.yml
+  s_ae362afa4cc5df::t_059a1de46b0e75 83-97
+  s_ae362afa4cc5df::t_2c5c2ce8978350 1,7-11,17,50-69,118,138-140
+  s_ae362afa4cc5df::t_487ddd453194ff 98
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "4556008fc94282d3e7f89fcb6d292c11614606f7",
+  "prompts": {},
+  "sessions": {
+    "s_ae362afa4cc5df": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a29d6b-dbe4-7750-9cca-dda6acd6e526",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "grim <75869731+ripgrim@users.noreply.github.com>"
+    }
+  }
+}

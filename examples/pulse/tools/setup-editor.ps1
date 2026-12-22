@@ -35,6 +35,10 @@ try {
     Set-Location lsp
     git apply --no-index "$PSScriptRoot\luaux-lsp.patch"
     if ($LASTEXITCODE) { throw 'Could not apply the Windows editor patch' }
+    $kiln = "$PSScriptRoot\..\..\..\kiln\src"
+    Copy-Item "$kiln\syntax.rs", "$kiln\declarations.rs" server/src
+    cargo +1.99.1 test --release --locked --lib
+    if ($LASTEXITCODE) { throw 'LuauX editor tests failed' }
     cargo +1.99.1 build --release --locked --target-dir target
     if ($LASTEXITCODE) { throw 'Could not build luaux-lsp' }
     New-Item -ItemType Directory editors/vscode/server -Force | Out-Null
@@ -48,7 +52,7 @@ try {
     if ($LASTEXITCODE) { throw 'Could not compile the extension' }
     npm.cmd run package -- win32-x64
     if ($LASTEXITCODE) { throw 'Could not package the extension' }
-    Copy-Item luaux-lsp-win32-x64-0.2.2.vsix $editor -Force
+    Copy-Item luaux-lsp-win32-x64-0.2.6.vsix $editor -Force
 } finally {
     Pop-Location
     Remove-Item -LiteralPath $work.FullName -Recurse -Force

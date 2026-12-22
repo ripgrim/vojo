@@ -144,7 +144,7 @@ SOFTWARE.
 
 LuauX 0.2.0 dad67d6 https://github.com/luau-xml/luaux
 LuauX LSP 0.2.2 39de92f https://github.com/luau-xml/lsp
-Local Windows URI and grammar registration patch in tools/luaux-lsp.patch.
+Local extension 0.2.6 includes Windows URI handling, grammar registration and Kiln declarations, bracket and object destructuring, and arrows. See tools/luaux-lsp.patch and kiln/src/syntax.rs.
 MIT, LuauX contributors
 
 Permission is hereby granted, free of charge, to any person obtaining a copy

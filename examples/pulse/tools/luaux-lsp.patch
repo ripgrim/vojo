@@ -1,20 +1,57 @@
+diff --git a/Cargo.lock b/Cargo.lock
+index d99a035..b57b451 100644
+--- a/Cargo.lock
++++ b/Cargo.lock
+@@ -185,8 +185,9 @@ dependencies = [
+ [[package]]
+ name = "luaux-lsp"
+ version = "0.2.2"
+ dependencies = [
++ "full_moon",
+  "luaux",
+  "serde",
+  "serde_json",
+ ]
+diff --git a/editors/vscode/package-lock.json b/editors/vscode/package-lock.json
+index 299c9bf..56e09c6 100644
+--- a/editors/vscode/package-lock.json
++++ b/editors/vscode/package-lock.json
+@@ -1,13 +1,13 @@
+ {
+   "name": "luaux-lsp",
+-  "version": "0.2.2",
++  "version": "0.2.6",
+   "lockfileVersion": 3,
+   "requires": true,
+   "packages": {
+     "": {
+       "name": "luaux-lsp",
+-      "version": "0.2.2",
++      "version": "0.2.6",
+       "license": "MIT",
+       "dependencies": {
+         "vscode-languageclient": "^9.0.1"
+       },
 diff --git a/editors/vscode/package.json b/editors/vscode/package.json
-index c7a3bc5..e51b649 100644
+index c7a3bc5..fe27f36 100644
 --- a/editors/vscode/package.json
 +++ b/editors/vscode/package.json
-@@ -1,9 +1,9 @@
+@@ -1,10 +1,10 @@
  {
    "name": "luaux-lsp",
 -  "displayName": "LuauX LSP",
 +  "displayName": "LuauX LSP (Pulse local build)",
    "description": "Editor support for .luaux \u2014 highlighting, completion and diagnostics for LuauX, JSX-style markup for Luau",
-   "version": "0.2.2",
+-  "version": "0.2.2",
 -  "publisher": "RyanCundiff",
++  "version": "0.2.6",
 +  "publisher": "pulse-local",
    "license": "MIT",
    "repository": {
      "type": "git",
-@@ -28,6 +28,15 @@
+     "url": "https://github.com/luau-xml/lsp"
+@@ -27,8 +27,17 @@
+         "extensions": [
            ".luaux"
          ],
          "configuration": "./language-configuration.json"
@@ -30,7 +67,9 @@ index c7a3bc5..e51b649 100644
        }
      ],
      "grammars": [
-@@ -45,6 +54,11 @@
+       {
+@@ -44,8 +53,13 @@
+         "path": "./syntaxes/luaux.injection.json",
          "injectTo": [
            "source.luaux"
          ]
@@ -42,11 +81,260 @@ index c7a3bc5..e51b649 100644
        }
      ],
      "configuration": {
+       "title": "LuauX",
+diff --git a/editors/vscode/syntaxes/luaux.injection.json b/editors/vscode/syntaxes/luaux.injection.json
+index 5e8656c..5e5ffae 100644
+--- a/editors/vscode/syntaxes/luaux.injection.json
++++ b/editors/vscode/syntaxes/luaux.injection.json
+@@ -4,8 +4,16 @@
+   "scopeName": "luaux.injection",
+   "comment": "LuauX layered over source.luau. TextMate is regex-only, so it cannot do the previous-token analysis the compiler uses to tell `<Frame/>` from `a < b`. The heuristic here is that a tag is `<` immediately followed by a name and then whitespace, `/` or `>` \u2014 `a < b` has a space after `<`, so it is left alone. `a <b` is the case that can still mis-highlight; it is cosmetic, and the compiler remains the authority. Injected rather than layered so it still applies inside Luau's own blocks \u2014 `return (<Frame/>)` puts the LuauX inside a parenthesised expression.",
+   "injectionSelector": "L:source.luaux -comment -string.quoted -string.interpolated",
+   "patterns": [
++    {
++      "name": "storage.modifier.let.luaux",
++      "match": "(?<![.:])\\blet\\b(?=[ \\t]+(?:[a-zA-Z_]|\\[|\\{))"
++    },
++    {
++      "name": "keyword.operator.arrow.luaux",
++      "match": "=>"
++    },
+     {
+       "include": "#markup"
+     }
+   ],
+diff --git a/server/Cargo.toml b/server/Cargo.toml
+index dc79052..8b2981c 100644
+--- a/server/Cargo.toml
++++ b/server/Cargo.toml
+@@ -10,7 +10,8 @@ description = "Language server for LuauX — owns .luaux, proxies a stock luau-l
+ name = "luaux-lsp"
+ path = "src/main.rs"
+ 
+ [dependencies]
++full_moon = { version = "2.2", features = ["luau"] }
+ luaux = { workspace = true }
+ serde = { version = "1", features = ["derive"] }
+ serde_json = "1"
+diff --git a/server/src/analysis.rs b/server/src/analysis.rs
+index 1696884..fea6bf8 100644
+--- a/server/src/analysis.rs
++++ b/server/src/analysis.rs
+@@ -59,14 +59,10 @@ impl Analysis {
+         // Recovering, not stopping at the first: a bad tag should cost its own
+         // diagnostic, not the rest of the file's. It also keeps the generated
+         // Luau, without which luau-lsp has nothing to check and every type error
+         // in the file disappears along with the markup ones.
+-        match luaux::compile::compile_recovering(
+-            &document.text,
+-            crate::backend(&project.config),
+-            project.config.clone(),
+-        ) {
+-            Ok(compiled) => {
++        match crate::compile(&document.text, &project.config) {
++            Ok((compiled, lowered)) => {
+                 for error in &compiled.errors {
+                     diagnostics.push(diagnostic(
+                         document,
+                         project,
+@@ -89,9 +85,9 @@ impl Analysis {
+                         2,
+                     ));
+                 }
+ 
+-                let map = map_builder::build(&document.text, &compiled.output, &project.config);
++                let map = map_builder::build_lowered(&document.text, &lowered, &compiled.output, &project.config);
+ 
+                 Self {
+                     diagnostics,
+                     compiled: Some(Compiled {
+diff --git a/server/src/bindings.rs b/server/src/bindings.rs
+index c2b5d02..873d476 100644
+--- a/server/src/bindings.rs
++++ b/server/src/bindings.rs
+@@ -27,11 +27,31 @@ pub fn find(source: &str, name: &str) -> Option<(usize, usize)> {
+ 
+         let previous = index.checked_sub(1).map(|at| significant[at]);
+         let keyword = previous.map(|token| token.text(&blanked));
+ 
++        // Only a shorthand or the target of an alias introduces a name.
++        if matches!(keyword, Some("{" | "," | ":"))
++            && !significant.get(index + 1).is_some_and(|t| t.text(&blanked) == ":")
++        {
++            let mut at = index;
++            while at > 0 && (significant[at - 1].kind == TokenKind::Name
++                || matches!(significant[at - 1].text(&blanked), "," | ":"))
++            {
++                at -= 1;
++            }
++            if at >= 2 && significant[at - 1].text(&blanked) == "{"
++                && matches!(significant[at - 2].text(&blanked), "const" | "let")
++            {
++                return Some((token.start, token.end));
++            }
++        }
++
+         let introduced = match keyword {
+             // `local Row`, `local a, Row`, `function Row`
+-            Some("local" | "function") => true,
++            Some("local" | "const" | "let" | "function") => true,
++            Some("[") => index.checked_sub(2).is_some_and(|at| {
++                matches!(significant[at].text(&blanked), "const" | "let")
++            }),
+             Some(",") => {
+                 index.checked_sub(2).is_some_and(|at| is_local_list(&blanked, &significant, at))
+             }
+             _ => false,
+@@ -48,9 +68,10 @@ pub fn find(source: &str, name: &str) -> Option<(usize, usize)> {
+ /// Walks back over `a, b, c` to see whether the list started with `local`.
+ fn is_local_list(source: &str, tokens: &[&Token], mut at: usize) -> bool {
+     loop {
+         match tokens[at].text(source) {
+-            "local" => return true,
++            "local" | "const" | "let" => return true,
++            "[" => return at > 0 && matches!(tokens[at-1].text(source), "const" | "let"),
+             "," => {}
+             text if tokens[at].kind == TokenKind::Name && !text.is_empty() => {}
+             _ => return false,
+         }
+@@ -72,8 +93,10 @@ mod tests {
+ 
+     #[test]
+     fn finds_the_usual_shapes() {
+         for source in [
++            "const Row = () => <Frame />",
++            "let Row = require('./Row')",
+             "local Row = require('./Row')",
+             "local function Row() end",
+             "function Row() end",
+             "local Row",
+@@ -83,8 +106,15 @@ mod tests {
+     }
+ 
+     #[test]
+     fn finds_a_name_later_in_a_local_list() {
++        for source in ["const [Row, setRow] = hook()", "let [a, Row] = f()", "const [, Row] = f()"] {
++            assert_eq!(found(source, "Row").as_deref(), Some("Row"));
++        }
++        assert_eq!(found("const { Row, id } = ui", "Row").as_deref(), Some("Row"));
++        assert_eq!(found("let { id, Card: Row } = ui", "Row").as_deref(), Some("Row"));
++        assert_eq!(found("const { Row: Card } = ui", "Row"), None);
++        assert_eq!(found("obj[Row]", "Row"), None);
+         assert_eq!(found("local a, Row = f()", "Row").as_deref(), Some("Row"));
+         assert_eq!(found("local a, b, Row = f()", "Row").as_deref(), Some("Row"));
+     }
+ 
+diff --git a/server/src/lib.rs b/server/src/lib.rs
+index d4b7427..170ef28 100644
+--- a/server/src/lib.rs
++++ b/server/src/lib.rs
+@@ -3,8 +3,10 @@
+ //! It owns `.luaux`, answers every question that is about the markup, and
+ //! forwards everything that is about Luau to a stock `luau-lsp` with positions
+ //! translated in both directions.
+ 
++mod declarations;
++mod syntax;
+ pub mod analysis;
+ pub mod api;
+ pub mod bindings;
+ pub mod code_actions;
+@@ -58,4 +60,23 @@ pub const VERSION: &str = env!("CARGO_PKG_VERSION");
+ /// Reported on startup and in `initialize`, because a server built against a
+ /// different compiler than the one producing `build/` reports diagnostics the
+ /// build does not — and that mismatch is otherwise invisible.
+ pub const LUAUX_VERSION: &str = env!("LUAUX_VERSION");
++
++fn compile<'a>(
++    source: &'a str,
++    config: &luaux::Config,
++) -> Result<(luaux::compile::Compiled, syntax::Lowered<'a>), luaux::CompileError> {
++    let lowered = syntax::lower(source)?;
++    let mut compiled = luaux::compile::compile_recovering(
++        &lowered.text, backend(config), config.clone(),
++    ).map_err(|error| lowered.remap(error))?;
++    for error in &mut compiled.errors {
++        *error = lowered.remap(error.clone());
++    }
++    for warning in &mut compiled.warnings {
++        let start = lowered.original(warning.offset);
++        warning.length = lowered.original(warning.offset + warning.length).saturating_sub(start);
++        warning.offset = start;
++    }
++    Ok((compiled, lowered))
++}
+diff --git a/server/src/map_builder.rs b/server/src/map_builder.rs
+index ee3d12c..63f2909 100644
+--- a/server/src/map_builder.rs
++++ b/server/src/map_builder.rs
+@@ -29,8 +29,61 @@ use luaux::roblox;
+ /// the one failure mode [`SourceMap::push`] cannot catch, since the text really
+ /// is identical.
+ const MIN_SEARCH: usize = 3;
+ 
++// Compose Kiln's unchanged byte ranges with the markup source map.
++pub(crate) fn build_lowered(
++    source: &str,
++    lowered: &crate::syntax::Lowered<'_>,
++    output: &str,
++    config: &Config,
++) -> SourceMap {
++    let map = build(&lowered.text, output, config);
++    if lowered.runs.is_empty() {
++        return map;
++    }
++    let mut result = SourceMap::default();
++    for run in map.runs() {
++        let first = lowered.runs.partition_point(|&(_, at, len)| at + len <= run.source);
++        for &(input, at, len) in &lowered.runs[first..] {
++            if at >= run.source + run.length {
++                break;
++            }
++            let start = run.source.max(at);
++            let end = (run.source + run.length).min(at + len);
++            if start < end {
++                result.push_lowered(source, output, Run {
++                    source: input + (start - at),
++                    output: run.output + (start - run.source),
++                    length: end - start,
++                });
++            }
++        }
++    }
++    result.index_source();
++    result
++}
++
++#[test]
++fn kiln_declarations_and_arrows_round_trip() {
++    let text = "const React = require(script.React)\nconst [label, setLabel] = React.useState(\"\")\nconst { title, price: cost } = getItem()\nconst Button = () => <TextButton Activated={() => setLabel(label)} Text={title .. cost .. label} />\nreturn Button";
++    let config = Config::default();
++    let (compiled, lowered) = crate::compile(text, &config).unwrap();
++    let map = build_lowered(text, &lowered, &compiled.output, &config);
++    assert!(compiled.errors.is_empty());
++    let bad = "const [open, locked] = pair()\nlet click = () => { locked = false }";
++    let err = crate::compile(bad, &config).err().unwrap();
++    assert_eq!(err.offset, bad.rfind("locked").unwrap());
++    assert!(err.message.contains("cannot reassign const"));
++    for name in ["label", "setLabel", "title", "cost", "getItem"] {
++        for (start, _) in text.match_indices(name) {
++            let pos = map.to_output(start).unwrap();
++            assert_eq!(&compiled.output[pos..pos+name.len()], name);
++            assert_eq!(map.to_source(pos), Some(start));
++        }
++    }
++}
++
+ pub fn build(source: &str, output: &str, config: &Config) -> SourceMap {
+     let mut map = SourceMap::default();
+     let found = regions::regions(source);
+ 
 diff --git a/server/src/project.rs b/server/src/project.rs
 index c51c60e..fbc7ac4 100644
 --- a/server/src/project.rs
 +++ b/server/src/project.rs
-@@ -217,6 +217,18 @@ pub fn path_to_uri(path: &Path) -> String {
+@@ -216,8 +216,20 @@ pub fn path_to_uri(path: &Path) -> String {
+ 
      out
  }
  
@@ -65,11 +353,13 @@ index c51c60e..fbc7ac4 100644
  /// Whether two `file://` URIs name the same file.
  ///
  /// String equality is not enough for anything that came back from luau-lsp. It
+ /// re-encodes what it is handed into its own normal form — `file:///c%3A/…`,
 diff --git a/server/src/server.rs b/server/src/server.rs
-index 77430bd..4b593e0 100644
+index 77430bd..8acdfbb 100644
 --- a/server/src/server.rs
 +++ b/server/src/server.rs
-@@ -649,7 +649,7 @@ impl Server {
+@@ -648,24 +648,19 @@ impl Server {
+         let path = project::uri_to_path(generated)?;
          let source = self
              .workspace
              .modules()
@@ -78,7 +368,16 @@ index 77430bd..4b593e0 100644
              .map(|module| module.source.clone())?;
  
          let text = std::fs::read_to_string(&source).ok()?;
-@@ -664,7 +664,7 @@ impl Server {
+         let project = self.projects.for_file(&source);
+-        let compiled = luaux::compile::compile_recovering(
+-            &text,
+-            crate::backend(&project.config),
+-            project.config.clone(),
+-        )
+-        .ok()?;
+-        let map = crate::map_builder::build(&text, &compiled.output, &project.config);
++        let (compiled, lowered) = crate::compile(&text, &project.config).ok()?;
++        let map = crate::map_builder::build_lowered(&text, &lowered, &compiled.output, &project.config);
  
          Some(Foreign {
              source_uri: project::path_to_uri(&source),
@@ -87,7 +386,9 @@ index 77430bd..4b593e0 100644
              source: text,
              output: compiled.output,
              map,
-@@ -1151,7 +1151,7 @@ impl Server {
+         })
+@@ -1150,9 +1145,9 @@ impl Server {
+     /// message would put a filesystem stat on the keystroke path.
      fn resolve_generated(&mut self, uri: &str) {
          let Some(path) = project::uri_to_path(uri) else { return };
          let project = self.projects.for_file(&path);
@@ -96,7 +397,9 @@ index 77430bd..4b593e0 100644
  
          // `[build] out` can move, which renames this document out from under the
          // child. Leaving the old URI open has it holding a file nothing writes
-@@ -1310,7 +1310,7 @@ impl Server {
+         // any more, and the new one is a document it was never given.
+@@ -1309,17 +1304,17 @@ impl Server {
+             truncated |= changes.truncated;
  
              for source in changes.updated {
                  let Some(module) = self.workspace.get(&source) else { continue };
@@ -105,7 +408,7 @@ index 77430bd..4b593e0 100644
                  let text = module.output.clone();
  
                  self.hand_to_child(&generated, &text);
-@@ -1318,7 +1318,7 @@ impl Server {
+                 updated += 1;
              }
  
              for source in changes.removed {
@@ -114,3 +417,173 @@ index 77430bd..4b593e0 100644
                  self.close_in_child(&generated);
              }
          }
+ 
+diff --git a/server/src/sourcemap.rs b/server/src/sourcemap.rs
+index bef9d35..528024a 100644
+--- a/server/src/sourcemap.rs
++++ b/server/src/sourcemap.rs
+@@ -19,10 +19,11 @@ pub struct Run {
+ }
+ 
+ #[derive(Debug, Clone, Default)]
+ pub struct SourceMap {
+-    /// Sorted by `source`, and — because emission follows source order — by
+-    /// `output` as well. [`SourceMap::push`] is what keeps both true.
++    // LuauX emits in order. Kiln can move a binding after its initializer,
++    // so the composed map may need a separate index for source lookups.
++    by_source: Vec<Run>,
+     runs: Vec<Run>,
+     /// Constructs the builder could not place. A gap costs a feature at that
+     /// position and nothing says so, which is how three of them shipped — so
+     /// the count is kept and can be asserted on.
+@@ -65,8 +66,15 @@ impl SourceMap {
+     /// kept when both files really do agree over its whole length. Codegen the
+     /// builder guessed wrong about therefore produces *no* run rather than a
+     /// wrong one, so a mis-guess costs coverage and never correctness.
+     pub fn push(&mut self, source_text: &str, output_text: &str, run: Run) -> bool {
++        if self.runs.last().is_some_and(|last| run.source < last.source + last.length) {
++            return false;
++        }
++        self.push_lowered(source_text, output_text, run)
++    }
++
++    pub(crate) fn push_lowered(&mut self, source_text: &str, output_text: &str, run: Run) -> bool {
+         if run.length == 0 {
+             return false;
+         }
+ 
+@@ -80,26 +88,37 @@ impl SourceMap {
+             return false;
+         }
+ 
+         if let Some(last) = self.runs.last() {
+-            if run.source < last.source + last.length || run.output < last.output + last.length {
++            if run.output < last.output + last.length {
+                 return false;
+             }
+         }
+ 
+         self.runs.push(run);
+         true
+     }
+ 
++    pub(crate) fn index_source(&mut self) {
++        if !self.runs.is_sorted_by_key(|run| run.source) {
++            self.by_source = self.runs.clone();
++            self.by_source.sort_by_key(|run| run.source);
++        }
++    }
++
++    fn source_runs(&self) -> &[Run] {
++        if self.by_source.is_empty() { &self.runs } else { &self.by_source }
++    }
++
+     /// `.luaux` offset → `.luau` offset.
+     pub fn to_output(&self, offset: usize) -> Option<usize> {
+-        let run = self.find(offset, |run| run.source)?;
++        let run = Self::find(self.source_runs(), offset, |run| run.source)?;
+         Some(run.output + (offset - run.source))
+     }
+ 
+     /// `.luau` offset → `.luaux` offset.
+     pub fn to_source(&self, offset: usize) -> Option<usize> {
+-        let run = self.find(offset, |run| run.output)?;
++        let run = Self::find(&self.runs, offset, |run| run.output)?;
+         Some(run.source + (offset - run.output))
+     }
+ 
+     /// End-exclusive variants, for the closing edge of a range.
+@@ -108,14 +127,14 @@ impl SourceMap {
+     /// the run ends there. Treating that boundary as inside is right for an end
+     /// and wrong for a start, so it is a separate call rather than a widening of
+     /// the main one.
+     pub fn to_output_end(&self, offset: usize) -> Option<usize> {
+-        let run = self.find_end(offset, |run| run.source)?;
++        let run = Self::find_end(self.source_runs(), offset, |run| run.source)?;
+         Some(run.output + (offset - run.source))
+     }
+ 
+     pub fn to_source_end(&self, offset: usize) -> Option<usize> {
+-        let run = self.find_end(offset, |run| run.output)?;
++        let run = Self::find_end(&self.runs, offset, |run| run.output)?;
+         Some(run.source + (offset - run.output))
+     }
+ 
+     /// Maps a whole range, requiring both edges to land in the *same* run.
+@@ -129,9 +148,9 @@ impl SourceMap {
+             let at = self.to_output(start).or_else(|| self.to_output_end(start))?;
+             return Some((at, at));
+         }
+ 
+-        let run = self.find(start, |run| run.source)?;
++        let run = Self::find(self.source_runs(), start, |run| run.source)?;
+         if end > run.source + run.length {
+             return None;
+         }
+         Some((run.output + (start - run.source), run.output + (end - run.source)))
+@@ -142,24 +161,24 @@ impl SourceMap {
+             let at = self.to_source(start).or_else(|| self.to_source_end(start))?;
+             return Some((at, at));
+         }
+ 
+-        let run = self.find(start, |run| run.output)?;
++        let run = Self::find(&self.runs, start, |run| run.output)?;
+         if end > run.output + run.length {
+             return None;
+         }
+         Some((run.source + (start - run.output), run.source + (end - run.output)))
+     }
+ 
+-    fn find(&self, offset: usize, key: fn(&Run) -> usize) -> Option<&Run> {
+-        let index = self.runs.partition_point(|run| key(run) <= offset);
+-        let run = self.runs.get(index.checked_sub(1)?)?;
++    fn find(runs: &[Run], offset: usize, key: fn(&Run) -> usize) -> Option<&Run> {
++        let index = runs.partition_point(|run| key(run) <= offset);
++        let run = runs.get(index.checked_sub(1)?)?;
+         (offset < key(run) + run.length).then_some(run)
+     }
+ 
+-    fn find_end(&self, offset: usize, key: fn(&Run) -> usize) -> Option<&Run> {
+-        let index = self.runs.partition_point(|run| key(run) < offset);
+-        let run = self.runs.get(index.checked_sub(1)?)?;
++    fn find_end(runs: &[Run], offset: usize, key: fn(&Run) -> usize) -> Option<&Run> {
++        let index = runs.partition_point(|run| key(run) < offset);
++        let run = runs.get(index.checked_sub(1)?)?;
+         (offset <= key(run) + run.length).then_some(run)
+     }
+ }
+ 
+diff --git a/server/src/workspace.rs b/server/src/workspace.rs
+index c335543..cf7faf0 100644
+--- a/server/src/workspace.rs
++++ b/server/src/workspace.rs
+@@ -184,13 +184,9 @@ impl Workspace {
+             // nothing to hand over, so the previous good output is deliberately
+             // left in place and still open in the child: last-known types for a
+             // dependency someone is mid-edit beats none. `mtime` is left stale
+             // with it, so the next scan tries again.
+-            let Ok(compiled) = luaux::compile::compile_recovering(
+-                &text,
+-                crate::backend(&project.config),
+-                project.config.clone(),
+-            ) else {
++            let Ok((compiled, _)) = crate::compile(&text, &project.config) else {
+                 continue;
+             };
+ 
+             let build = project.build_path(&source);
+@@ -265,13 +261,9 @@ fn materialise_open(source: &Path, project: &Project) -> bool {
+     }
+ 
+     let Ok(text) = std::fs::read_to_string(source) else { return false };
+ 
+-    let Ok(compiled) = luaux::compile::compile_recovering(
+-        &text,
+-        crate::backend(&project.config),
+-        project.config.clone(),
+-    ) else {
++    let Ok((compiled, _)) = crate::compile(&text, &project.config) else {
+         return false;
+     };
+ 
+     // `mtime: None` because this module is deliberately not recorded: the file

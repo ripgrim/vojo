@@ -1,14 +1,14 @@
 param([switch] $Prepare)
 $ErrorActionPreference = "Stop"
 $root = Split-Path -Parent $PSScriptRoot
-$vsix = "$root\.editor\luaux-lsp-win32-x64-0.2.2.vsix"
+$vsix = "$root\.editor\luaux-lsp-win32-x64-0.2.6.vsix"
 if (!(Test-Path -LiteralPath $vsix)) {
     & "$PSScriptRoot\setup-editor.ps1"
 }
 $cli = @("--user-data-dir", "$root\.editor\profile", "--extensions-dir", "$root\.editor\extensions")
 $installed = & code.cmd @cli --list-extensions --show-versions
 if ($LASTEXITCODE) { throw "Failed to query VS Code extensions" }
-if ($installed -notcontains "pulse-local.luaux-lsp@0.2.2") {
+if ($installed -notcontains "pulse-local.luaux-lsp@0.2.6") {
     & code.cmd @cli --install-extension $vsix
     if ($LASTEXITCODE) { throw "Failed to install the local LuauX extension" }
 }

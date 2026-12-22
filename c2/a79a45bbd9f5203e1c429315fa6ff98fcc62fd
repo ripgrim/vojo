@@ -1,0 +1,49 @@
+scripts/test-kiln.ps1
+  s_ae362afa4cc5df::t_2c5c2ce8978350 1-18
+kiln/USAGE.md
+  s_ae362afa4cc5df::t_059a1de46b0e75 1-45
+kiln/.gitignore
+  s_ae362afa4cc5df::t_bcbc10696817c1 1
+kiln/Cargo.lock
+  s_ae362afa4cc5df::t_15d0c5f98ea74e 1-718
+kiln/Cargo.toml
+  s_ae362afa4cc5df::t_cf2e82578d9bd6 1-23
+kiln/src/bundle.rs
+  s_ae362afa4cc5df::t_cd90ba844d7ec4 1-312
+kiln/src/main.rs
+  s_ae362afa4cc5df::t_1ebed925dd0228 1-94
+kiln/src/project.rs
+  s_ae362afa4cc5df::t_9504c6c615657a 1-391
+kiln/src/vrtx.rs
+  s_ae362afa4cc5df::t_6e134964d54257 1-78
+kiln/tests/build.rs
+  s_ae362afa4cc5df::t_57e58931f008d6 1-149
+src/engine.rs
+  s_ae362afa4cc5df::t_8bcc88c079f73a 3,29,82,144-148,150-155,222-225,273-277,303,338-340,350-358,561-563,603-609,612-615,718-768
+src/files.rs
+  s_ae362afa4cc5df::t_0f49c9b98a8113 484-485,494
+src/kiln.rs
+  s_ae362afa4cc5df::t_c92fd68073668a 1-109
+src/main.rs
+  s_ae362afa4cc5df::t_a72ab14d1a5965 5
+src/reconcile.rs
+  s_ae362afa4cc5df::t_f075454fb8dd64 3-8,52-53,62-63,116,134,141,152
+src/wizard.rs
+  s_ae362afa4cc5df::t_1c0ab65bebccdf 48,75-78,311,352,366,372-373
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "c2a79a45bbd9f5203e1c429315fa6ff98fcc62fd",
+  "prompts": {},
+  "sessions": {
+    "s_ae362afa4cc5df": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a29d6b-dbe4-7750-9cca-dda6acd6e526",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "grim <75869731+ripgrim@users.noreply.github.com>"
+    }
+  }
+}

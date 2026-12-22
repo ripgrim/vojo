@@ -1,0 +1,21 @@
+Cargo.toml
+  s_1541bd4f9e9edb::t_f8ead861f8a9b5 3
+Cargo.lock
+  s_1541bd4f9e9edb::t_00f12595cc7263 2025
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "39431b45049dd31c014644216c07a854abef17a6",
+  "prompts": {},
+  "sessions": {
+    "s_1541bd4f9e9edb": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a29d2c-37b2-7472-a11b-05f8b0017019",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "grim <75869731+ripgrim@users.noreply.github.com>"
+    }
+  }
+}

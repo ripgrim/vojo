@@ -1,0 +1,57 @@
+examples/pulse/THIRD-PARTY.txt
+  s_ae362afa4cc5df::t_2c5c2ce8978350 1-166
+examples/pulse/tools/editor.ps1
+  s_ae362afa4cc5df::t_1cd00954cbd512 1-38
+examples/pulse/package.json
+  s_ae362afa4cc5df::t_2c5c2ce8978350 1-15
+.gitattributes
+  s_ae362afa4cc5df::t_2c5c2ce8978350 9-12
+examples/pulse/tools/setup-editor.ps1
+  s_ae362afa4cc5df::t_1cd00954cbd512 1-55
+examples/pulse/DEVELOPMENT.md
+  s_ae362afa4cc5df::t_059a1de46b0e75 1-50
+examples/pulse/.gitignore
+  s_ae362afa4cc5df::t_cc2b14af9c7329 1-7
+examples/pulse/kiln.toml
+  s_ae362afa4cc5df::t_40e6c9c9853940 1-14
+examples/pulse/luaux.toml
+  s_ae362afa4cc5df::t_824a20968c6205 1-11
+examples/pulse/package-lock.json
+  s_ae362afa4cc5df::t_c2889bfd4203bd 1-176
+examples/pulse/src/ReplicatedStorage/App.luaux
+  s_ae362afa4cc5df::t_339fb5a48a10d8 1-137
+examples/pulse/src/ReplicatedStorage/Game.luau
+  s_ae362afa4cc5df::t_dfb2a2fcf65bc5 1-58
+examples/pulse/src/ReplicatedStorage/Pad.luaux
+  s_ae362afa4cc5df::t_5fdb4b58bf0743 1-62
+examples/pulse/src/StarterPlayerScripts/Main.client.luaux
+  s_ae362afa4cc5df::t_7c873a5f253a63 1-14
+examples/pulse/tests/host.luau
+  s_ae362afa4cc5df::t_cf146b2f6ece78 1-87
+examples/pulse/tests/packed.mjs
+  s_ae362afa4cc5df::t_b8dde3dba7bc44 1-75
+examples/pulse/tests/play.luau
+  s_ae362afa4cc5df::t_590a867bb0d25a 1-44
+examples/pulse/tools/Compat.luau
+  s_ae362afa4cc5df::t_294eae4156f0a3 1-98
+examples/pulse/tools/Packages.luau
+  s_ae362afa4cc5df::t_cf1fc3c92fc229 1-16
+examples/pulse/tools/luaux-lsp.patch
+  s_ae362afa4cc5df::t_68f3deb9b320ae 1-116
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "ff9e99c5c9d3d02d63c026eac4e25cdb504d8b11",
+  "prompts": {},
+  "sessions": {
+    "s_ae362afa4cc5df": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a29d6b-dbe4-7750-9cca-dda6acd6e526",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "grim <75869731+ripgrim@users.noreply.github.com>"
+    }
+  }
+}

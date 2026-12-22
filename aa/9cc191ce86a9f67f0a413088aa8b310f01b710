@@ -1,0 +1,35 @@
+kiln/Cargo.lock
+  s_1541bd4f9e9edb::t_6ea71d936fec82 350
+kiln/Cargo.toml
+  s_1541bd4f9e9edb::t_e60f8f55bd50ba 13
+kiln/USAGE.md
+  s_1541bd4f9e9edb::t_b68037a61fc6e7 22-72
+kiln/src/declarations.rs
+  s_1541bd4f9e9edb::t_d3f7989241ce10 1-164
+kiln/src/main.rs
+  s_1541bd4f9e9edb::t_9deeb47ed84591 2,4-6
+kiln/src/project.rs
+  s_1541bd4f9e9edb::t_f5f95f07f3e075 147-167
+kiln/src/syntax.rs
+  s_1541bd4f9e9edb::t_d952f7e3f30f47 1-641
+kiln/src/syntax_tests.rs
+  s_1541bd4f9e9edb::t_5a9b78c02df398 1-232
+kiln/tests/build.rs
+  s_1541bd4f9e9edb::t_0c4ba51387a185 150-238
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "aa9cc191ce86a9f67f0a413088aa8b310f01b710",
+  "prompts": {},
+  "sessions": {
+    "s_1541bd4f9e9edb": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a29d2c-37b2-7472-a11b-05f8b0017019",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "grim <75869731+ripgrim@users.noreply.github.com>"
+    }
+  }
+}

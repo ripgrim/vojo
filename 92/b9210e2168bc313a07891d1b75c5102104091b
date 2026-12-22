@@ -1,0 +1,25 @@
+examples/pulse/DEVELOPMENT.md
+  s_1541bd4f9e9edb::t_3631fa9efad80a 29,33,35-37,40,44,49-50
+examples/pulse/src/ReplicatedStorage/App.luaux
+  s_1541bd4f9e9edb::t_295bb8772bca19 3-5,7-9,11-13,15-24,28-33,38-40,44-48,58-59,61-63,67-73,83,85-96,98,112,116,126,138
+examples/pulse/src/ReplicatedStorage/Pad.luaux
+  s_1541bd4f9e9edb::t_a26d80dc5b0d35 2,11-13,16,23-26,28-29,39,41-46,50,53-54,61
+examples/pulse/src/StarterPlayerScripts/Main.client.luaux
+  s_1541bd4f9e9edb::t_6df7edd47cac02 2-4,7,12
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "92b9210e2168bc313a07891d1b75c5102104091b",
+  "prompts": {},
+  "sessions": {
+    "s_1541bd4f9e9edb": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a29d2c-37b2-7472-a11b-05f8b0017019",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "grim <75869731+ripgrim@users.noreply.github.com>"
+    }
+  }
+}

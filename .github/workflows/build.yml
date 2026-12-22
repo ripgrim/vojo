@@ -1,15 +1,20 @@
-name: Build and release
+name: Build and test
 on:
   push:
     branches: [main]
   pull_request:
   workflow_dispatch:
+    inputs:
+      windows_only:
+        description: Build and smoke-test only the Windows package
+        type: boolean
+        default: false
 
 permissions:
   contents: read
 
 concurrency:
-  group: build-${{ github.ref }}
+  group: build-${{ github.event_name }}-${{ github.ref }}
   # A newer push to a PR supersedes its older run; main runs always finish
   # because release.yml publishes their archives.
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
@@ -42,6 +47,26 @@ jobs:
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           cargo test --release --locked
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - name: Test Kiln and Vojo sync
+        run: ./scripts/test-kiln.ps1
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '24.18.1'
+      - name: Build and play Pulse
+        working-directory: examples/pulse
+        run: |
+          $zip = Join-Path $env:RUNNER_TEMP 'luau.zip'
+          Invoke-WebRequest 'https://github.com/luau-lang/luau/releases/download/0.739/luau-windows.zip' -OutFile $zip
+          if ((Get-FileHash $zip -Algorithm SHA256).Hash -ne 'c5db8c3273f056416da224fd3cf20aa4644afb5af8498303b6b87ca0bd843ad1') { throw 'Luau checksum mismatch' }
+          Expand-Archive $zip -DestinationPath "$env:RUNNER_TEMP/luau"
+          $env:PATH = "$env:RUNNER_TEMP/luau;$env:PATH"
+          npm ci --ignore-scripts
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          ../../target/release/kiln.exe
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          ../../target/release/kiln.exe --release
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          npm test
       - name: Package executable and licenses
         run: |
           cargo install cargo-bundle-licenses --version 5.0.0 --locked
@@ -54,6 +79,22 @@ jobs:
             dist/*.zip
             dist/SHA256SUMS
           if-no-files-found: error
+
+  pulse-editor:
+    if: ${{ !inputs.windows_only }}
+    runs-on: windows-2022
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '24.18.1'
+      - name: Build the Windows editor extension
+        shell: pwsh
+        run: |
+          rustup toolchain install 1.99.1 --profile minimal
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          ./examples/pulse/tools/setup-editor.ps1
 
   smoke:
     needs: build
@@ -74,6 +115,7 @@ jobs:
           ./scripts/test-package.ps1 -Archive $archive.FullName -TestInstall
 
   build-macos:
+    if: ${{ !inputs.windows_only }}
     runs-on: macos-latest
     timeout-minutes: 35
     steps:
@@ -93,6 +135,9 @@ jobs:
         run: |
           node --test tests/bindings.test.cjs
           cargo test --release --locked
+      - name: Test Kiln and Vojo sync
+        shell: pwsh
+        run: ./scripts/test-kiln.ps1
       - name: Package executable and licenses
         run: |
           cargo install cargo-bundle-licenses --version 5.0.0 --locked

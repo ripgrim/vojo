@@ -1,0 +1,116 @@
+diff --git a/editors/vscode/package.json b/editors/vscode/package.json
+index c7a3bc5..e51b649 100644
+--- a/editors/vscode/package.json
++++ b/editors/vscode/package.json
+@@ -1,9 +1,9 @@
+ {
+   "name": "luaux-lsp",
+-  "displayName": "LuauX LSP",
++  "displayName": "LuauX LSP (Pulse local build)",
+   "description": "Editor support for .luaux \u2014 highlighting, completion and diagnostics for LuauX, JSX-style markup for Luau",
+   "version": "0.2.2",
+-  "publisher": "RyanCundiff",
++  "publisher": "pulse-local",
+   "license": "MIT",
+   "repository": {
+     "type": "git",
+@@ -28,6 +28,15 @@
+           ".luaux"
+         ],
+         "configuration": "./language-configuration.json"
++      },
++      {
++        "id": "luau",
++        "extensions": [
++          ".luau"
++        ],
++        "aliases": [
++          "Luau"
++        ]
+       }
+     ],
+     "grammars": [
+@@ -45,6 +54,11 @@
+         "injectTo": [
+           "source.luaux"
+         ]
++      },
++      {
++        "language": "luau",
++        "scopeName": "source.luau",
++        "path": "./syntaxes/Luau.tmLanguage.json"
+       }
+     ],
+     "configuration": {
+diff --git a/server/src/project.rs b/server/src/project.rs
+index c51c60e..fbc7ac4 100644
+--- a/server/src/project.rs
++++ b/server/src/project.rs
+@@ -217,6 +217,18 @@ pub fn path_to_uri(path: &Path) -> String {
+     out
+ }
+ 
++/// luau-lsp indexes Windows dependencies by a lowercase drive letter.
++pub fn build_uri(path: &Path) -> String {
++    let uri = path_to_uri(path);
++    #[cfg(windows)]
++    if uri.as_bytes().get(9) == Some(&b':') && uri.as_bytes()[8].is_ascii_uppercase() {
++        let mut uri = uri;
++        uri[8..9].make_ascii_lowercase();
++        return uri;
++    }
++    uri
++}
++
+ /// Whether two `file://` URIs name the same file.
+ ///
+ /// String equality is not enough for anything that came back from luau-lsp. It
+diff --git a/server/src/server.rs b/server/src/server.rs
+index 77430bd..4b593e0 100644
+--- a/server/src/server.rs
++++ b/server/src/server.rs
+@@ -649,7 +649,7 @@ impl Server {
+         let source = self
+             .workspace
+             .modules()
+-            .find(|module| project::same_file(&project::path_to_uri(&module.build), generated))
++            .find(|module| project::same_file(&project::build_uri(&module.build), generated))
+             .map(|module| module.source.clone())?;
+ 
+         let text = std::fs::read_to_string(&source).ok()?;
+@@ -664,7 +664,7 @@ impl Server {
+ 
+         Some(Foreign {
+             source_uri: project::path_to_uri(&source),
+-            output_uri: project::path_to_uri(&path),
++            output_uri: project::build_uri(&path),
+             source: text,
+             output: compiled.output,
+             map,
+@@ -1151,7 +1151,7 @@ impl Server {
+     fn resolve_generated(&mut self, uri: &str) {
+         let Some(path) = project::uri_to_path(uri) else { return };
+         let project = self.projects.for_file(&path);
+-        let generated = project::path_to_uri(&project.build_path(&path));
++        let generated = project::build_uri(&project.build_path(&path));
+ 
+         // `[build] out` can move, which renames this document out from under the
+         // child. Leaving the old URI open has it holding a file nothing writes
+@@ -1310,7 +1310,7 @@ impl Server {
+ 
+             for source in changes.updated {
+                 let Some(module) = self.workspace.get(&source) else { continue };
+-                let generated = project::path_to_uri(&module.build);
++                let generated = project::build_uri(&module.build);
+                 let text = module.output.clone();
+ 
+                 self.hand_to_child(&generated, &text);
+@@ -1318,7 +1318,7 @@ impl Server {
+             }
+ 
+             for source in changes.removed {
+-                let generated = project::path_to_uri(&project.build_path(&source));
++                let generated = project::build_uri(&project.build_path(&source));
+                 self.close_in_child(&generated);
+             }
+         }

@@ -1,0 +1,137 @@
+--!strict
+--!nolint SameLineStatement
+local React = require(script.Parent.Packages).React
+local Pad = require(script.Parent.Pad)
+local Game = require(script.Parent.Game)
+
+local rgb = Color3.fromRGB
+local white, soft = rgb(248,246,255), rgb(177,174,199)
+local mint, ink = rgb(96,221,188), rgb(18,16,30)
+-- Vortex uses Font where the Roblox class database expects FontFace.
+local title = { Font = Enum.Font.Oswald }
+local mono = { Font = Enum.Font.Mono }
+local center = Vector2.new(0.5,0.5)
+
+local function scaleForWindow()
+    local viewport = workspace.CurrentCamera.ViewportSize
+    return math.clamp(math.min(viewport.X/428, viewport.Y/618), 0.38, 1.2)
+end
+
+local function useScale()
+    local scale, setScale = React.useState(scaleForWindow)
+    React.useEffect(function()
+        local last = scale
+        local connection = game:GetService("RunService").Heartbeat:Connect(function()
+            local value = scaleForWindow()
+            if value ~= last then
+                last = value
+                setScale(value)
+            end
+        end)
+        return function() connection:Disconnect() end
+    end, {})
+    return scale
+end
+
+local function useSequence()
+    local state, dispatch = React.useReducer(Game.reduce, Game.initial)
+    React.useEffect(function()
+        local delay
+        local kind: "dim" | "tick" = "tick"
+        if state.phase == "watch" then
+            delay = if state.light ~= 0 then 0.48 - #state.pattern*0.02 elseif state.step == 1 then 0.6 else 0.19
+        elseif state.phase == "clear" then
+            delay = 1
+        elseif state.phase == "play" and state.light ~= 0 then
+            delay, kind = 0.13, "dim"
+        else
+            return
+        end
+        local active = true
+        task.delay(delay, function()
+            if active then dispatch({kind = kind, token = state.taps}) end
+        end)
+        return function() active = false end
+    end, {state})
+    return state, dispatch
+end
+
+local function Progress(props: {length: number, count: number})
+    local cells = {}
+    for i = 1, props.length do
+        table.insert(cells, <Frame BackgroundColor3={if i <= props.count then mint else rgb(66,61,87)}
+            BorderSizePixel={0} Size={UDim2.new(1/props.length,-4,1,0)}
+            Position={UDim2.new((i-1)/props.length,2,0,0)}>
+            <UICorner CornerRadius={UDim.new(0.5,0)} />
+        </Frame>)
+    end
+    return (
+        <Frame Name="Progress" BackgroundTransparency={1}
+            Position={UDim2.fromScale(0,0.223)} Size={UDim2.fromScale(1,0.01)}>
+            {cells}
+        </Frame>
+    )
+end
+
+local function App()
+    local state, dispatch = useSequence()
+    local scale = useScale()
+    local phase, length = state.phase, #state.pattern
+    local idle = phase == "ready" or phase == "won" or phase == "lost"
+    local prompt = {
+        ready = "Watch the lights, then repeat the pattern.",
+        watch = "Watch the pattern",
+        play = "Your turn",
+        clear = "Perfect! One more light...",
+        lost = "Missed it! Next was pad " .. tostring(state.pattern[state.step] or 0),
+        won = "All eight! Perfect memory.",
+    }
+    local count = if phase == "clear" or phase == "won" then length else math.max(0,state.step-1)
+    local pads = {}
+    local function press(index: number)
+        dispatch({kind = "press", pad = index})
+    end
+    for i = 1, 4 do
+        table.insert(pads, <Pad index={i} lit={state.light == i}
+            muted={phase == "watch" or phase == "lost"} onPress={press} />)
+    end
+
+    return (
+        <Frame Name="Canvas" Size={UDim2.fromScale(1,1)} BackgroundColor3={ink} BorderSizePixel={0}>
+            <Frame Name="Game" AnchorPoint={center} Position={UDim2.fromScale(0.5,0.5)}
+                Size={UDim2.fromOffset(380*scale,540*scale)} BackgroundTransparency={1}>
+                <TextLabel BackgroundTransparency={1} TextColor3={white} {title}
+                    TextXAlignment={Enum.TextXAlignment.Left} TextSize={48*scale}
+                    Size={UDim2.fromScale(0.65,0.115)} Text="PULSE" />
+                <TextLabel Name="Best" BackgroundTransparency={1} TextColor3={mint} {mono}
+                    TextXAlignment={Enum.TextXAlignment.Right} TextSize={16*scale}
+                    Position={UDim2.fromScale(0.55,0.02)} Size={UDim2.fromScale(0.45,0.1)}>
+                    BEST {string.format("%02d",state.best)}
+                </TextLabel>
+                <TextLabel Name="Prompt" BackgroundTransparency={1} TextColor3={if phase == "play" then mint else white}
+                    TextSize={20*scale} Size={UDim2.fromScale(1,0.08)} Position={UDim2.fromScale(0,0.125)}
+                    Text={prompt[phase]} />
+                <Progress length={math.max(3,length)} count={count} />
+                <Frame Name="Pads" BackgroundTransparency={1} Size={UDim2.fromScale(1,0.525)}
+                    Position={UDim2.fromScale(0,0.27)}>
+                    {pads}
+                </Frame>
+                {if idle then (
+                    <TextButton Name="Start" Text={if phase == "ready" then "Start game" else "Play again"}
+                        TextSize={21*scale} TextColor3={ink} BackgroundColor3={white} BorderSizePixel={0}
+                        Size={UDim2.new(1,-6,0.112,0)} Position={UDim2.new(0,3,0.847,0)}
+                        Activated={function() dispatch({kind = "start"}) end}>
+                        <UICorner CornerRadius={UDim.new(0.28,0)} />
+                    </TextButton>
+                ) else (
+                    <TextLabel Name="Round" TextColor3={soft} TextSize={16*scale} {mono}
+                        BackgroundTransparency={1} Position={UDim2.fromScale(0,0.847)} Size={UDim2.fromScale(1,0.112)}>
+                        ROUND {length-2} / {Game.maximum-2}
+                    </TextLabel>
+                )}
+            </Frame>
+        </Frame>
+    )
+end
+
+return App

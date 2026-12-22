@@ -1,0 +1,11 @@
+[build]
+in = "src"
+out = ".compiled"
+clean = true
+
+[factory]
+backend = "element"
+create = "React.createElement"
+event = "React.Event."
+fragment = "React.Fragment"
+interpolate = "plain"

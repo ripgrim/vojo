@@ -1,0 +1,14 @@
+name = "Pulse"
+sourcemap = true
+
+[bundle]
+directory = "node_modules"
+target = "ReplicatedStorage/Packages"
+compat = "tools/Compat.luau"
+types = "tools/Packages.luau"
+globals = ["bit32", "debug", "newproxy", "utf8"]
+services = ["HttpService", "CollectionService"]
+
+[bundle.entries]
+React = "@pkg/@jsdotlua/react"
+ReactRoblox = "@pkg/@jsdotlua/react-roblox"

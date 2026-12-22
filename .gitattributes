@@ -6,4 +6,8 @@
 Cargo.lock text eol=lf
 *.yml text eol=lf
 *.ps1 text eol=lf
+*.luau text eol=lf
+*.luaux text eol=lf
+*.mjs text eol=lf
+*.patch text eol=lf whitespace=-blank-at-eol
 *.vrtx binary

@@ -1,0 +1,62 @@
+--!strict
+local React = require(script.Parent.Packages).React
+
+type Props = {
+    index: number,
+    lit: boolean,
+    muted: boolean,
+    onPress: (number) -> (),
+}
+
+local rgb = Color3.fromRGB
+local colors = {rgb(158, 137, 255), rgb(252, 139, 118), rgb(96, 221, 188), rgb(255, 208, 92)}
+local ink = rgb(27, 23, 44)
+
+-- Each span draws one row of the glyph. Shapes identify pads without relying on hue.
+local glyphs = {
+    {"0011100","0111110","1111111","1111111","1111111","0111110","0011100"},
+    {"0110110","1111111","1111111","1111111","0111110","0011100","0001000"},
+    {"0001000","0011100","0011100","1111111","0011100","0011100","0001000"},
+    {"0001110","0011100","0111000","1111111","0001110","0011100","0110000"},
+}
+
+local function Glyph(props: {index: number, color: Color3})
+    local bars = {}
+    for y, row in glyphs[props.index] do
+        for x, run in string.gmatch(row, "()(1+)") do
+            local width = #assert(run)
+            table.insert(bars, <Frame BorderSizePixel={0} BackgroundColor3={props.color}
+                Position={UDim2.fromScale((x-1)/7, (y-1)/7)} Size={UDim2.new(width/7,0,1/7,1)} />)
+        end
+    end
+    return (
+        <Frame BackgroundTransparency={1} AnchorPoint={Vector2.new(0.5,0.5)}
+            Position={UDim2.fromScale(0.5,0.5)} Size={UDim2.fromScale(0.26,0.35)}>
+            {bars}
+        </Frame>
+    )
+end
+
+local function Pad(props: Props)
+    local i = props.index
+    local hover, setHover = React.useState(false)
+    local x, y = (i-1)%2, math.floor((i-1)/2)
+    local color = if props.lit then rgb(255,255,255) else colors[i]
+    local size = if props.lit then 14 elseif hover and not props.muted then 2 else 6
+
+    return (
+        <TextButton Name={"Pad" .. i} Text="" AutoButtonColor={false} BorderSizePixel={0}
+            BackgroundColor3={color} BackgroundTransparency={if props.muted and not props.lit then 0.57 else 0}
+            Position={UDim2.fromScale(x*0.5+0.25, y*0.5+0.25)} AnchorPoint={Vector2.new(0.5,0.5)}
+            Size={UDim2.new(0.5,-size,0.5,-size)}
+            MouseEnter={function() setHover(true) end} MouseLeave={function() setHover(false) end}
+            Activated={function() props.onPress(i) end}>
+            <UICorner CornerRadius={UDim.new(0.13,0)} />
+            <Glyph index={i} color={ink} />
+            <TextLabel BackgroundTransparency={1} TextColor3={ink} TextSize={14}
+                Position={UDim2.fromOffset(6,5)} Size={UDim2.fromOffset(24,22)} Text={tostring(i)} />
+        </TextButton>
+    )
+end
+
+return Pad

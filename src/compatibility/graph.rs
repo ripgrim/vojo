@@ -360,11 +360,10 @@ mod tests {
     #[test]
     #[ignore = "requires the reference Studio executable and explicit output path"]
     fn generate_dependency_graph() {
+        let profile: super::super::Profile =
+            serde_json::from_str(include_str!("../../compatibility/vortex-0.11.1.json")).unwrap();
         let bytes = std::fs::read(std::env::var_os("VOJO_PROOF_STUDIO").unwrap()).unwrap();
-        assert_eq!(
-            crate::native::hash(&bytes),
-            "97a74f11ed89bdbd3c0294eeef739f0e204265b42b2433c0e15090fe59d5620e"
-        );
+        assert_eq!(crate::native::hash(&bytes), profile.reference_sha256);
         let pe = Pe::parse(&bytes).unwrap();
         let rules: candidates::Rules =
             serde_json::from_str(include_str!("../../compatibility/instruction-rules.json"))

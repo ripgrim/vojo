@@ -242,13 +242,10 @@ mod tests {
     #[test]
     #[ignore = "requires the reference Studio executable and explicit output path"]
     fn generate_instruction_rules() {
-        let bytes = std::fs::read(std::env::var_os("VOJO_PROOF_STUDIO").unwrap()).unwrap();
-        assert_eq!(
-            crate::native::hash(&bytes),
-            "97a74f11ed89bdbd3c0294eeef739f0e204265b42b2433c0e15090fe59d5620e"
-        );
         let profile: super::super::Profile =
-            serde_json::from_str(include_str!("../../compatibility/vortex-0.10.1.json")).unwrap();
+            serde_json::from_str(include_str!("../../compatibility/vortex-0.11.1.json")).unwrap();
+        let bytes = std::fs::read(std::env::var_os("VOJO_PROOF_STUDIO").unwrap()).unwrap();
+        assert_eq!(crate::native::hash(&bytes), profile.reference_sha256);
         let pe = Pe::parse(&bytes).unwrap();
         let bindings = super::super::discover(&pe, &profile).unwrap();
         let ranges = pe.ranges().unwrap();
@@ -258,53 +255,20 @@ mod tests {
             functions: Vec::new(),
         };
         for (name, binding) in bindings.into_iter().filter(|(_, b)| b.executable) {
-            // drop_property is a 23-byte leaf with two terminal tail jumps and
-            // no unwind metadata. Do not include its following alignment/NOPs.
-            let end = ranges.get(&binding.rva).copied().unwrap_or_else(|| {
-                assert_eq!(name, "drop_property");
-                binding.rva + 23
-            });
-            let body = pe
-                .rva_bytes(binding.rva, (end - binding.rva) as usize)
-                .unwrap();
+            // Leaves without unwind metadata end at their last terminal
+            // transfer; trailing alignment is never part of the contract.
+            let (body, unwind) =
+                super::super::family::function_body(&pe, &ranges, binding.rva).unwrap();
             instructions::decode(body, binding.rva as u64).unwrap();
             rules.functions.push(Rule {
                 name,
                 rva: binding.rva,
                 body: body.iter().map(|b| format!("{b:02x}")).collect(),
-                unwind: ranges.contains_key(&binding.rva),
+                unwind,
                 caller: None,
             });
         }
-        for (name, rva) in [
-            ("abi_value_clone", 0x1947c0),
-            ("abi_value_drop", 0x3881b0),
-            ("abi_saved_value", 0x17cc80),
-            ("abi_resolve_inner", 0x66e1430),
-            ("abi_rc_drop_body", 0x66dda50),
-            ("abi_rc_release", 0x66e6860),
-            ("abi_source_set", 0x383230),
-            ("abi_source_dispatch", 0x71a6880),
-            ("abi_source_write", 0x7159d90),
-            ("abi_source_read", 0x715a700),
-            ("abi_tree_walk", 0x6f006e0),
-            ("abi_tree_row", 0x351050),
-            ("abi_tree_name", 0x315500),
-            ("abi_create_inner", 0x5fb8620),
-            ("abi_class_lookup", 0x6ed73f0),
-            ("abi_construct", 0x6efff20),
-            ("abi_construct_context", 0x69f0770),
-            ("abi_construct_dispatch", 0x5fb8490),
-            ("abi_factory_dispatch", 0x5fb7e90),
-            ("abi_property_set", 0x6edbac0),
-            ("abi_parent_wrapper", 0x275710),
-            ("abi_parent", 0x6ef69c0),
-            ("abi_getter_dispatch", 0x6eec240),
-            ("abi_setter_dispatch", 0x6eec6d0),
-            ("abi_output_reserve", 0x2bfe30),
-            ("abi_output_evict", 0x2b3560),
-            ("abi_output_grow", 0x39be10),
-        ] {
+        for (name, rva) in profile.helpers.iter().map(|(n, r)| (n.as_str(), *r)) {
             let end = ranges
                 .get(&rva)
                 .unwrap_or_else(|| panic!("Missing unwind range for {name}"));
@@ -324,7 +288,7 @@ mod tests {
         let targets: std::collections::BTreeSet<_> =
             rules.functions.iter().map(|r| r.rva).collect();
         let mut callers: BTreeMap<u32, Vec<(u32, usize)>> = BTreeMap::new();
-        for section in pe.sections().iter().filter(|s| s.executable()) {
+        for section in pe.sections().iter().filter(|s| s.flags & 0x20000000 != 0) {
             let code = pe
                 .rva_bytes(section.rva, section.size.min(section.raw_size) as usize)
                 .unwrap();

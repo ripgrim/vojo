@@ -5,17 +5,54 @@ import json
 import struct
 from pathlib import Path
 
-REFERENCE = "97a74f11ed89bdbd3c0294eeef739f0e204265b42b2433c0e15090fe59d5620e"
+REFERENCE = "59f6b2e0d5d153eb15e959ff89a707585294c67f8ab9c943b011ddb2231c9ffd"
 TARGETS = {
-    "editor_frame": 0x24D190, "read_source": 0x37BA90, "write_source": 0x24CC80,
-    "drop_string": 0x233200, "read_tree": 0x3746F0, "drop_result": 0x3880F0,
-    "create_instance": 0x3935B0, "allocate": 0x5AE47B0,
-    "set_property": 0x3952E0, "drop_property": 0x385ED0,
-    "resolve_instance": 0x185EC0, "drop_resolved": 0x385EF0,
-    "get_property": 0x6EDBA00, "tree_inner": 0x34EF00,
-    "append_output": 0x345B70, "output_frame": 0x286E50,
-    "empty_collapsed_set": 0x8EE7E00,
+    "editor_frame": 0x1EEA90,
+    "read_source": 0x303310,
+    "write_source": 0x1EE580,
+    "drop_string": 0x43B170,
+    "read_tree": 0x2FBF40,
+    "drop_result": 0x326970,
+    "create_instance": 0x3321D0,
+    "allocate": 0x5B664E0,
+    "set_property": 0x334750,
+    "drop_property": 0x323110,
+    "resolve_instance": 0x3C52E0,
+    "drop_resolved": 0x323A70,
+    "get_property": 0x6E019C0,
+    "tree_inner": 0x1F4530,
+    "append_output": 0x46A010,
+    "output_frame": 0x26B1B0,
+    "empty_collapsed_set": 0x961D8D0,
 }
+HELPERS = [
+    ("abi_value_drop", 0x326A30),
+    ("abi_saved_value", 0x3B7A10),
+    ("abi_resolve_inner", 0x6E08910),
+    ("abi_rc_drop_body", 0x6E04590),
+    ("abi_rc_release", 0x6C470B0),
+    ("abi_source_set", 0x309A80),
+    ("abi_source_dispatch", 0x76B3230),
+    ("abi_source_write", 0x7600DB0),
+    ("abi_source_read", 0x7601730),
+    ("abi_tree_walk", 0x6C34EB0),
+    ("abi_tree_row", 0x1F5D30),
+    ("abi_tree_name", 0x3A9670),
+    ("abi_create_inner", 0x642F070),
+    ("abi_class_lookup", 0x66A1440),
+    ("abi_construct", 0x6E31970),
+    ("abi_construct_context", 0x62B5690),
+    ("abi_factory_dispatch", 0x642EA50),
+    ("abi_property_set", 0x6E01A80),
+    ("abi_parent_wrapper", 0x3B2D00),
+    ("abi_parent", 0x6E25B30),
+    ("abi_getter_dispatch", 0x6E14CC0),
+    ("abi_setter_dispatch", 0x6E15190),
+    ("abi_output_reserve", 0x42B970),
+    ("abi_output_evict", 0x4224C0),
+    ("abi_output_grow", 0x42ADD0),
+]
+TABLES = [("abi_saved_value", 16), ("abi_value_drop", 16)]
 
 def generate(file):
     data = file.read_bytes()
@@ -81,8 +118,8 @@ def generate(file):
                 reloc.append(dict(offset=offset, target_rva=u64(raw(address))-image_base))
                 body[offset:offset+8] = b'\0'*8
         targets.append(dict(name=name, section=section['name'].rstrip(b'\0').decode(), pattern=body.hex(), relocations=reloc))
-    return dict(schema=1, abi='vortex-0.10.1-win64', reference_sha256=REFERENCE,
-                contract_sha256=contract.hexdigest(), targets=targets)
+    return dict(schema=1, abi='vortex-0.11.1-win64', reference_sha256=REFERENCE,
+                contract_sha256=contract.hexdigest(), targets=targets, helpers=HELPERS, tables=TABLES)
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser()

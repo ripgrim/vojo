@@ -242,7 +242,7 @@ fn choose_pid(explicit: Option<u32>) -> Result<Option<u32>> {
     }
     ensure!(
         !rows.is_empty(),
-        "Open your project in Vortex Studio 0.10.1, then run Vojo again"
+        "Open your project in Vortex Studio, then run Vojo again"
     );
     if rows.len() == 1 {
         println!("Studio: {} (PID {})", rows[0].1, rows[0].0);

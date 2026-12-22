@@ -234,8 +234,9 @@ pub(crate) async fn ensure_for_pid(pid: u32) -> Result<()> {
         );
         tokio::time::sleep(Duration::from_millis(200)).await;
     };
-    let file =
-        File::open(&report_path).context("Verifier exited without a report; connection refused")?;
+    let file = File::open(&report_path).with_context(|| {
+        format!("Studio verifier exited ({status}) without a report; connection refused")
+    })?;
     ensure!(
         file.metadata()?.len() <= 8 * 1024 * 1024,
         "Verifier response exceeds limit"

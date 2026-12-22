@@ -35,8 +35,15 @@ const LIMIT: usize = 512 * 1024 * 1024;
 struct Profile {
     schema: u32,
     abi: String,
+    #[serde(default)]
+    reference_sha256: String,
     contract_sha256: String,
     targets: Vec<Target>,
+    #[serde(default)]
+    helpers: Vec<(String, u32)>,
+    /// Variant dispatch tables: owner and variant count.
+    #[serde(default)]
+    tables: Vec<(String, usize)>,
 }
 #[derive(Deserialize)]
 #[cfg(test)]
@@ -598,6 +605,9 @@ mod tests {
         let p = Profile {
             schema: 1,
             abi: "test".into(),
+            reference_sha256: String::new(),
+            helpers: Vec::new(),
+            tables: Vec::new(),
             contract_sha256: Pe::parse(&b).unwrap().contract().unwrap(),
             targets: vec![Target {
                 name: "entry".into(),
@@ -725,7 +735,7 @@ mod tests {
         let path = std::env::var_os("VOJO_PROOF_STUDIO").expect("Set VOJO_PROOF_STUDIO");
         let original = std::fs::read(path).unwrap();
         let profile: Profile =
-            serde_json::from_str(include_str!("../compatibility/vortex-0.10.1.json")).unwrap();
+            serde_json::from_str(include_str!("../compatibility/vortex-0.11.1.json")).unwrap();
         let baseline = verify_profile(&original, &profile).unwrap();
         let pe = Pe::parse(&original).unwrap();
         let section = pe.sections.iter().find(|s| s.name() == ".text").unwrap();

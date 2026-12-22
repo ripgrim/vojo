@@ -1,0 +1,231 @@
+{
+  "schema": 1,
+  "abi": "vortex-0.11.1-win64",
+  "reference_sha256": "59f6b2e0d5d153eb15e959ff89a707585294c67f8ab9c943b011ddb2231c9ffd",
+  "contract_sha256": "42ebf1f90d1fb11db24045ab3fc39f8c326b1c1d3ced226a0f3c6d09c60ef86d",
+  "targets": [
+    {
+      "name": "editor_frame",
+      "section": ".text",
+      "pattern": "4157415641554154565755534881ecb805000066440f7f8424a0050000660f7fbc2490050000660f7fb424800500004c898424d0020000488954243048894c2440418b4124498b49108901498b49184885c974088b1139c2740289014c8bb42420060000498b01488b3848c700ffffffff4883ffff0f84ad0300004889bc2450",
+      "relocations": []
+    },
+    {
+      "name": "read_source",
+      "section": ".text",
+      "pattern": "415741565657534881ec100100004889ce8b4224488b4a108901488b4a184885c9740a448b094139c1740289014c8b3a49833fff0f84aa00000049837f48000f8486010000498b38498b4730498b4f3848baf59a224845f7ca2331db660f6f05acae3609660f76c9660f6f15b0ae36094531c04821caf30f6f1c10660f6fe366",
+      "relocations": []
+    },
+    {
+      "name": "write_source",
+      "section": ".text",
+      "pattern": "415741565657534881ec700100004889d64889ca488b8424c00100004c898424e8000000488d8c24e800000048894c24504c894c24584889442460488dbc24380100004c8d4424504889f9e8b0b41100488b9c24380100004883fbfd0f875104000048897c2428488b051aeb790d488b004883f8030f87a70100000fb605de95",
+      "relocations": []
+    },
+    {
+      "name": "drop_string",
+      "section": ".text",
+      "pattern": "564883ec2048833900741b488b7108e81c55a1084889c131d24989f04883c4205ee98a54a1084883c4205ec30f1f4000564883ec2048833900741b488b7108e8ec54a1084889c131d24989f04883c4205ee95a54a1084883c4205ec30f1f4000564883ec2048833900741f488b4108488b70f8e8b854a1084889c131d24989f0",
+      "relocations": []
+    },
+    {
+      "name": "read_tree",
+      "section": ".text",
+      "pattern": "4157415641545657534881ecf80000004889ce8b4224488b4a108901488b4a184885c9740a448b094139c1740289014c8b3a49833fff0f84a500000049837f48000f847e010000498b4730498b4f3848baf59a224845f7ca2331db660f6f05dd1f3709660f76c9660f6f15e11f37094531c94821caf30f6f1c10660f6fe3660f",
+      "relocations": []
+    },
+    {
+      "name": "drop_result",
+      "section": ".text",
+      "pattern": "5657534883ec20488b014883f8187775bf08000000ba020c0001480fa3c27327488b04394885c0745c488b743908e8fd9cb2084889c131d24989f04883c4205b5f5ee9699cb2084883f81274404883f81375324883792000741c488b71284889cfe8ca9cb2084889c131d24989f0e83d9cb2084889f9488b4108bf0800000048",
+      "relocations": []
+    },
+    {
+      "name": "create_instance",
+      "section": ".text",
+      "pattern": "4157415641554154565755534881ec980200004c89c64889cf48837a48000f84ec010000488b4230488b4a3849b8f59a224845f7ca234531c9660f6f05cfd13309660f76c9660f6f15d3d133094921c8f3420f6f1c00660f6fe3660f74e066440fd7d44585d27438f3450fbcda4d01c34921cb49f7db4f8d1c5bf3420f6f64d8",
+      "relocations": []
+    },
+    {
+      "name": "allocate",
+      "section": ".text",
+      "pattern": "5556574883ec20488d6c24204c89c689d7e8aaa12e034885c074144889c189fa4989f04883c4205f5e5de919a12e0331c04883c4205f5e5dc30f1f80000000005556574883ec20488d6c24204989d04883f911730e31d24883c4205f5e5de99dffffff4889ce4901c831ff31d2e88effffff4885c07418488d4eff4889c24821",
+      "relocations": []
+    },
+    {
+      "name": "set_property",
+      "section": ".text",
+      "pattern": "415741565657534881ec000200004889ce48837a48000f84e3010000488b4230488b4a3849b9f59a224845f7ca234531d2660f6f05f7ac3309660f76c9660f6f15fbac33094921c9f3420f6f1c08660f6fe3660f74e066440fd7dc4585db7440f3410fbcfb4c01cf4821cf48f7df488d3c7ff30f6f64f8e8660f74e2660fd7dc",
+      "relocations": []
+    },
+    {
+      "name": "drop_property",
+      "section": ".text",
+      "pattern": "80390074094883c108e952380000807910ff74094883c110e903390000c3669056574883ec288339ff740b4883c4285f5ee92a380000488b41084885c07436488d7108488b104883fa017521488b5110488b4a1048ffc94883e1f04801c14883c110e81914ae06488b06488b1048ffca48891074074883c4285f5ec34889f148",
+      "relocations": []
+    },
+    {
+      "name": "resolve_instance",
+      "section": ".text",
+      "pattern": "56574883ec584889ce488b3ab80400000080bf790200000175664883bf68020000007457488b471048b9ffffffffffffff7f4839c80f838000000048ffc048894710488d4f184c89c2e8e235a40648ff4f1048c74424200c0000004885c0742d488946084889561048c706ffffffff488d4c2420e837f1fdffeb08b802000000",
+      "relocations": []
+    },
+    {
+      "name": "drop_resolved",
+      "section": ".text",
+      "pattern": "56574883ec288339ff740b4883c4285f5ee9ea2e0000488d7108488b4108488b104883fa017521488b5110488b4a1048ffc94883e1f04801c14883c110e8de0aae06488b06488b1048ffca48891074074883c4285f5ec34889f14883c4285f5ee9db3592064889c7488b0648ff0875084889f1e8c83592064889f9e870fbb108",
+      "relocations": []
+    },
+    {
+      "name": "get_property",
+      "section": ".text",
+      "pattern": "4157415641545657534883ec584889ce488b02488b4a08488b491048ffc94883e1f0488b4c0828488b41384885c0746c4c89cb4d89c64889d74c8b79304889c148c1e1074c8d24c1eb0f660f1f4400004981c478ffffff744343807c27f20075ef4b395c27c875e84b8b4c27c04c89f24989d8e83059050285c075d448c74424",
+      "relocations": []
+    },
+    {
+      "name": "tree_inner",
+      "section": ".text",
+      "pattern": "4157415641554154565755534881ecd8010000660f7fb424c00100004989ce488b5a08488b034889c148ffc148890b0f842e0b00004c89c7488b4a1048899c247001000048898c2478010000488b491048ffc94883e1f04c8b440b10ba040000004180b879020000010f85fa0900004983b868020000000f84e70900004801cb",
+      "relocations": []
+    },
+    {
+      "name": "append_output",
+      "section": ".text",
+      "pattern": "4157415641554154565755534881ecb8000000660f29b424a00000004c89c789d34889ce48c744243000000000488d4c2430e829669e084c8b44243049b900803ed5deb19d014c89c04c29c84c89c94c29c1480f4cc848babd427ae5d594bfd64889c848f7e2660f57f64d39c87c2748c1ea1769c28096980029c16bc164f248",
+      "relocations": []
+    },
+    {
+      "name": "output_frame",
+      "section": ".text",
+      "pattern": "4157415641554154565755534881ec280200000f29b424100200004c8b12488b7a10488b5a18448b5a24498b28498b5010498b4018418b48244d8b014c894424384d8b41104c894424404d8b41184c89442428418b7124890a4885c074088b1039ca74028908488b45004883f8fe0f848b09000083f8ff4c899424c801000044",
+      "relocations": []
+    },
+    {
+      "name": "empty_collapsed_set",
+      "section": ".rdata",
+      "pattern": "0000000000000000000000000000000000000000000000000000000000000000366339663662353736622e727300000000000000000000000d000000000000003b00000030000000c00c2f6170692f6261646765732fc000656e61626c656470657263656e744974656d47616d6570617373436f6e73756d61626c65c00120c0",
+      "relocations": [
+        {
+          "offset": 0,
+          "target_rva": 157407424
+        },
+        {
+          "offset": 48,
+          "target_rva": 157407472
+        }
+      ]
+    }
+  ],
+  "helpers": [
+    [
+      "abi_value_drop",
+      3303984
+    ],
+    [
+      "abi_saved_value",
+      3897872
+    ],
+    [
+      "abi_resolve_inner",
+      115378448
+    ],
+    [
+      "abi_rc_drop_body",
+      115361168
+    ],
+    [
+      "abi_rc_release",
+      113537200
+    ],
+    [
+      "abi_source_set",
+      3185280
+    ],
+    [
+      "abi_source_dispatch",
+      124465712
+    ],
+    [
+      "abi_source_write",
+      123735472
+    ],
+    [
+      "abi_source_read",
+      123737904
+    ],
+    [
+      "abi_tree_walk",
+      113462960
+    ],
+    [
+      "abi_tree_row",
+      2055472
+    ],
+    [
+      "abi_tree_name",
+      3839600
+    ],
+    [
+      "abi_create_inner",
+      105050224
+    ],
+    [
+      "abi_class_lookup",
+      107615296
+    ],
+    [
+      "abi_construct",
+      115546480
+    ],
+    [
+      "abi_construct_context",
+      103503504
+    ],
+    [
+      "abi_factory_dispatch",
+      105048656
+    ],
+    [
+      "abi_property_set",
+      115350144
+    ],
+    [
+      "abi_parent_wrapper",
+      3878144
+    ],
+    [
+      "abi_parent",
+      115497776
+    ],
+    [
+      "abi_getter_dispatch",
+      115428544
+    ],
+    [
+      "abi_setter_dispatch",
+      115429776
+    ],
+    [
+      "abi_output_reserve",
+      4372848
+    ],
+    [
+      "abi_output_evict",
+      4334784
+    ],
+    [
+      "abi_output_grow",
+      4369872
+    ]
+  ],
+  "tables": [
+    [
+      "abi_saved_value",
+      16
+    ],
+    [
+      "abi_value_drop",
+      16
+    ]
+  ]
+}

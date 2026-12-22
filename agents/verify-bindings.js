@@ -49,9 +49,7 @@ function armParent(pc){
  if(pc.add(8).readU32()!==0xd65f03c0)throw new Error('Invalid parent getter');
  return armAddress(pc,0);
 }
-const layout=macArm
- ?{descriptor:40,creatable:146,factory:136,stride:136,hidden:122,name:72,get:24,set:32,flags:48}
- :{descriptor:128,creatable:114,factory:104,stride:128,hidden:114,name:64,get:16,set:24,flags:40};
+const layout={descriptor:40,creatable:146,factory:136,stride:136,hidden:122,name:72,get:24,set:32,flags:48};
 function hiddenProperty(row){
  const flag=row.add(layout.hidden).readU8();
  return macArm?(flag&1)!==0:flag!==0;

@@ -107,6 +107,15 @@ pub(super) fn preflight(bytes: &[u8]) -> Result<BTreeMap<String, Binding>> {
             },
         );
     }
+    // The Windows compiler inlined these dispatch paths. Each guard
+    // covers its complete owner, including all direct dependency edges.
+    for (block, owner) in [
+        ("abi_value_clone", "abi_saved_value"),
+        ("abi_construct_dispatch", "abi_construct_context"),
+    ] {
+        let guard = bindings.get(owner).context("Missing inline owner")?.clone();
+        bindings.insert(block.into(), guard);
+    }
     let identities: BTreeMap<_, _> = rules
         .functions
         .iter()
@@ -149,40 +158,25 @@ pub(super) fn preflight(bytes: &[u8]) -> Result<BTreeMap<String, Binding>> {
         .with_context(|| format!("Import relationship changed: {}", rule.name))?;
     }
     ensure!(
-        family.tables.len() == 4,
+        family.tables.len() == 2
+            && ["abi_saved_value", "abi_value_drop"]
+                .iter()
+                .all(|name| family
+                    .tables
+                    .iter()
+                    .any(|table| table.owner == *name && table.offsets.len() == 16)),
         "Ownership jump-table contracts are missing"
     );
     for table in family.tables {
-        if table.owner == "ImageButton.Image.getter" {
-            continue;
-        }
         let owner = bindings
             .get(&table.owner)
             .context("Jump-table owner missing")?;
-        let target = shapes[&table.owner]
-            .references
-            .iter()
-            .find(|r| {
-                r.instruction == table.instruction && r.kind == instructions::ReferenceKind::Memory
-            })
-            .context("Ownership jump-table reference changed")?
-            .target;
-        let data = pe.rva_bytes(u32::try_from(target)?, table.offsets.len() * 4)?;
-        for (i, expected) in table.offsets.iter().enumerate() {
-            let actual = target as i64
-                + i32::from_le_bytes(data[i * 4..i * 4 + 4].try_into()?) as i64
-                - owner.rva as i64;
-            ensure!(
-                actual == *expected,
-                "Ownership jump-table variant changed: {}[{i}]",
-                table.owner
-            );
-        }
+        let (rva, pattern) = check_table(&pe, &shapes[&table.owner], owner.rva, &table)?;
         bindings.insert(
             format!("table/{}", table.owner),
             Binding {
-                rva: u32::try_from(target)?,
-                pattern: data.to_vec(),
+                rva,
+                pattern,
                 relocations: Vec::new(),
                 executable: false,
             },
@@ -594,7 +588,7 @@ fn validate_descriptors(
             )?;
             bindings.insert(
                 format!("metadata/{class}/ancestor/{index}"),
-                data_binding(&pe, descriptor, 0x73)?,
+                data_binding(&pe, descriptor, 0x93)?,
             );
             if let Some(slot) = after["parent_slot"].as_u64() {
                 let slot = u32::try_from(slot)?;
@@ -664,7 +658,7 @@ fn validate_descriptors(
             let rva = u32::try_from(row["row"].as_u64().context("Missing property descriptor")?)?;
             bindings.insert(
                 format!("metadata/{class}/property/{name}"),
-                data_binding(&pe, rva, 128)?,
+                data_binding(&pe, rva, 136)?,
             );
         }
     }
@@ -847,18 +841,74 @@ mod tests {
         }
     }
     #[test]
+    fn windows_evidence_matches_reference_and_dispatch_tables() {
+        let manifest: Value =
+            serde_json::from_str(include_str!("../../native-build.json")).unwrap();
+        let profile: super::super::Profile =
+            serde_json::from_str(include_str!("../../compatibility/vortex-0.11.1.json")).unwrap();
+        let rules: candidates::Rules =
+            serde_json::from_str(include_str!("../../compatibility/instruction-rules.json"))
+                .unwrap();
+        let family: Family =
+            serde_json::from_str(include_str!("../../compatibility/reflection-family.json"))
+                .unwrap();
+        assert_eq!(manifest["studio_sha256"], profile.reference_sha256);
+        assert_eq!(manifest["compatibility_profile"], profile.abi);
+        assert_eq!(
+            manifest["compatibility_contract_sha256"],
+            profile.contract_sha256
+        );
+        assert_eq!(rules.reference, profile.reference_sha256);
+        assert_eq!(rules.functions.len(), profile.helpers.len() + 16);
+        for (name, rva) in profile.helpers {
+            assert!(
+                rules
+                    .functions
+                    .iter()
+                    .any(|rule| rule.name == name && rule.rva == rva)
+            );
+        }
+        for (owner, count) in profile.tables {
+            assert!(
+                family
+                    .tables
+                    .iter()
+                    .any(|table| table.owner == owner && table.offsets.len() == count)
+            );
+        }
+    }
+    #[test]
     #[ignore = "requires the installed reference Studio executable"]
     fn real_family_rejects_layout_flags_and_callback_changes() {
+        let profile: super::super::Profile =
+            serde_json::from_str(include_str!("../../compatibility/vortex-0.11.1.json")).unwrap();
         let mut bytes = std::fs::read(std::env::var_os("VOJO_PROOF_STUDIO").unwrap()).unwrap();
-        assert_eq!(
-            crate::native::hash(&bytes),
-            "97a74f11ed89bdbd3c0294eeef739f0e204265b42b2433c0e15090fe59d5620e"
-        );
+        assert_eq!(crate::native::hash(&bytes), profile.reference_sha256);
         let family: Family =
             serde_json::from_str(include_str!("../../compatibility/reflection-family.json"))
                 .unwrap();
         validate(&bytes, &family.descriptors).unwrap();
         validate_registry(&bytes, &family.registry).unwrap();
+        let bindings = preflight(&bytes).unwrap();
+        for table in &family.tables {
+            let rva = bindings[&format!("table/{}", table.owner)].rva;
+            let pe = Pe::parse(&bytes).unwrap();
+            let section = pe
+                .sections
+                .iter()
+                .find(|s| (s.rva..s.end()).contains(&rva))
+                .unwrap();
+            let at = (section.raw + rva - section.rva) as usize;
+            bytes[at] ^= 1;
+            assert!(
+                preflight(&bytes)
+                    .err()
+                    .unwrap()
+                    .to_string()
+                    .contains("dispatch-table variant changed")
+            );
+            bytes[at] ^= 1;
+        }
         let mut registry = family.registry.clone();
         registry["classes"]
             .as_object_mut()
@@ -866,7 +916,8 @@ mod tests {
             .remove("Workspace");
         assert!(validate_registry(&bytes, &registry).is_err());
         let mut changed = family.descriptors.clone();
-        changed["Part"]["instance_vtable"]["size"] = serde_json::json!(264);
+        let size = changed["Part"]["instance_vtable"]["size"].as_u64().unwrap();
+        changed["Part"]["instance_vtable"]["size"] = serde_json::json!(size + 8);
         assert!(
             validate(&bytes, &changed)
                 .err()
@@ -901,28 +952,6 @@ mod tests {
                 .to_string()
                 .contains("Source cast layout changed")
         );
-        let image_rva = targets(&family.descriptors).unwrap()["ImageButton.Image.getter"];
-        let shape = instructions::decode(
-            &candidates::unhex(&family.functions[&image_rva].body).unwrap(),
-            image_rva as u64,
-        )
-        .unwrap();
-        let table = shape
-            .references
-            .iter()
-            .find(|r| r.instruction == 0xf6)
-            .unwrap()
-            .target as u32;
-        let pe = Pe::parse(&bytes).unwrap();
-        let section = pe
-            .sections
-            .iter()
-            .find(|s| table >= s.rva && table < s.end())
-            .unwrap();
-        let offset = (section.raw + table - section.rva) as usize;
-        bytes[offset] ^= 1;
-        assert!(validate(&bytes, &family.descriptors).is_err());
-        bytes[offset] ^= 1;
         let rva = family.descriptors["Part"]["properties"]["Name"]["getter"]
             .as_u64()
             .unwrap() as u32;
@@ -939,12 +968,11 @@ mod tests {
     #[test]
     #[ignore = "requires reference Studio and successful disposable descriptor capture"]
     fn generate_reflection_family() {
+        let profile: super::super::Profile =
+            serde_json::from_str(include_str!("../../compatibility/vortex-0.11.1.json")).unwrap();
         let bytes = std::fs::read(std::env::var_os("VOJO_PROOF_STUDIO").unwrap()).unwrap();
         let hash = crate::native::hash(&bytes);
-        assert_eq!(
-            hash,
-            "97a74f11ed89bdbd3c0294eeef739f0e204265b42b2433c0e15090fe59d5620e"
-        );
+        assert_eq!(hash, profile.reference_sha256);
         let report: Value = serde_json::from_slice(
             &std::fs::read(std::env::var_os("VOJO_PROBE_REPORT").unwrap()).unwrap(),
         )
@@ -966,20 +994,30 @@ mod tests {
         let rules: candidates::Rules =
             serde_json::from_str(include_str!("../../compatibility/instruction-rules.json"))
                 .unwrap();
-        for (owner, target, count) in [
-            ("abi_value_clone", 0x8eaa9fc, 15),
-            ("abi_value_drop", 0x8eebbdc, 14),
-            ("drop_result", 0x8eebb80, 23),
-        ] {
-            let rule = rules.functions.iter().find(|r| r.name == owner).unwrap();
+        for (owner, count) in &profile.tables {
+            let rule = rules.functions.iter().find(|r| &r.name == owner).unwrap();
             let shape =
                 instructions::decode(&candidates::unhex(&rule.body).unwrap(), rule.rva as u64)
                     .unwrap();
-            let edge = shape
+            let end = rule.rva as u64 + shape.bytes.len() as u64;
+            // The dispatch base is the only read-only reference whose i32
+            // entries all land inside the owner.
+            let selects = |target: u64| {
+                pe.rva_bytes(target as u32, count * 4).is_ok_and(|data| {
+                    data.as_chunks::<4>().0.iter().all(|b| {
+                        let to = target as i64 + i32::from_le_bytes(*b) as i64;
+                        to >= rule.rva as i64 && to < end as i64
+                    })
+                })
+            };
+            let edges: Vec<_> = shape
                 .references
                 .iter()
-                .find(|r| r.target == target && r.kind == instructions::ReferenceKind::Memory)
-                .unwrap();
+                .filter(|r| r.kind == instructions::ReferenceKind::Memory && selects(r.target))
+                .collect();
+            assert_eq!(edges.len(), 1, "{owner} dispatch table");
+            let edge = edges[0];
+            let target = edge.target;
             let data = pe.rva_bytes(target as u32, count * 4).unwrap();
             let offsets = data
                 .as_chunks::<4>()
@@ -988,7 +1026,7 @@ mod tests {
                 .map(|b| target as i64 + i32::from_le_bytes(*b) as i64 - rule.rva as i64)
                 .collect();
             family.tables.push(JumpTable {
-                owner: owner.into(),
+                owner: owner.clone(),
                 instruction: edge.instruction,
                 offsets,
             });
@@ -1043,19 +1081,6 @@ mod tests {
             );
         }
         let iat = imports::read(&pe).unwrap();
-        let image_getter = targets(&family.descriptors).unwrap()["ImageButton.Image.getter"];
-        let image_shape = instructions::decode(
-            &candidates::unhex(&family.functions[&image_getter].body).unwrap(),
-            image_getter as u64,
-        )
-        .unwrap();
-        let image_table = JumpTable {
-            owner: "ImageButton.Image.getter".into(),
-            instruction: 0xf6,
-            offsets: vec![0x106, 0x16a, 0x110],
-        };
-        check_table(&pe, &image_shape, image_getter, &image_table).unwrap();
-        family.tables.push(image_table);
         for (rva, body) in rules
             .functions
             .iter()

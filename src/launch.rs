@@ -119,9 +119,45 @@ pub fn redirect_stderr(file: &File) -> Result<()> {
     );
     Ok(())
 }
+
+pub fn log_failure(mut log: &File, error: &anyhow::Error) {
+    use std::io::Write;
+    let message = format!("{error:#}").replace(['\r', '\n'], " ");
+    let _ = writeln!(log, "Server error [{}]: {message}", std::process::id());
+}
+
+pub fn failure_detail(path: &Path, start: u64, pid: u32) -> Option<String> {
+    use std::io::{Read, Seek, SeekFrom};
+    let mut log = File::open(path).ok()?;
+    let end = log.metadata().ok()?.len();
+    log.seek(SeekFrom::Start(start.max(end.saturating_sub(16384))))
+        .ok()?;
+    let mut bytes = Vec::new();
+    log.take(16384).read_to_end(&mut bytes).ok()?;
+    let prefix = format!("Server error [{pid}]: ");
+    String::from_utf8_lossy(&bytes)
+        .lines()
+        .rev()
+        .find_map(|line| line.strip_prefix(&prefix).map(str::to_owned))
+}
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn only_reports_the_current_child_failure() {
+        let file = tempfile::NamedTempFile::new().unwrap();
+        let pid = std::process::id();
+        log_failure(file.as_file(), &anyhow::anyhow!("previous failure"));
+        let start = file.as_file().metadata().unwrap().len();
+        assert_eq!(failure_detail(file.path(), start, pid), None);
+        let error = anyhow::anyhow!("append_output: missing").context("Outdated bindings");
+        log_failure(file.as_file(), &error);
+        assert_eq!(failure_detail(file.path(), start, pid + 1), None);
+        assert_eq!(
+            failure_detail(file.path(), start, pid).as_deref(),
+            Some("Outdated bindings: append_output: missing")
+        );
+    }
     #[test]
     fn quotes_spaces_quotes_and_trailing_backslashes() {
         for (input, expected) in [

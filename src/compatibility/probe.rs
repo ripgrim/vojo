@@ -896,6 +896,8 @@ fn exercise(engine: &mut Engine, marker: &str) -> Result<Expected> {
     Ok(expected)
 }
 
+const WINDOWS_BINDINGS: &str = "Vojo's Windows bindings may be out of date for this Studio build. Run `vojo update` and retry. If it still fails, report this compatibility error";
+
 /// Explicit session path is consent to make short-lived copies for these owned
 /// test processes. No existing Studio PID or user project can be selected.
 pub fn run(executable: &Path, session: &Path) -> Result<Value> {
@@ -905,8 +907,9 @@ pub fn run(executable: &Path, session: &Path) -> Result<Value> {
     let mut verified = if cfg!(target_os = "macos") {
         ProbeCandidate(super::macho::preflight(&image)?)
     } else {
-        let bindings = super::family::preflight(&image)?;
-        let registry_location = super::family::registry_location(&image, &bindings)?;
+        let bindings = super::family::preflight(&image).context(WINDOWS_BINDINGS)?;
+        let registry_location =
+            super::family::registry_location(&image, &bindings).context(WINDOWS_BINDINGS)?;
         let mut verified = ProbeCandidate(super::Verified {
             abi: "vortex-native-family-candidate-v1".into(),
             file_sha256: crate::native::hash(&image),
@@ -922,7 +925,8 @@ pub fn run(executable: &Path, session: &Path) -> Result<Value> {
         verified
             .locators
             .insert("class_registry".into(), registry_location);
-        let dependency_preflight = super::graph::check(&image, &verified.bindings, None, None)?;
+        let dependency_preflight = super::graph::check(&image, &verified.bindings, None, None)
+            .context(WINDOWS_BINDINGS)?;
         verified.bindings.extend(dependency_preflight.bindings);
         verified
     };
@@ -969,16 +973,17 @@ pub fn run(executable: &Path, session: &Path) -> Result<Value> {
         } else {
             verified
                 .bindings
-                .extend(super::family::validate(&image, &descriptors)?);
-            verified
-                .bindings
-                .extend(super::family::validate_registry(&image, &registry)?);
+                .extend(super::family::validate(&image, &descriptors).context(WINDOWS_BINDINGS)?);
+            verified.bindings.extend(
+                super::family::validate_registry(&image, &registry).context(WINDOWS_BINDINGS)?,
+            );
             let dependencies = super::graph::check(
                 &image,
                 &verified.bindings,
                 Some(&descriptors),
                 Some(&registry),
-            )?;
+            )
+            .context(WINDOWS_BINDINGS)?;
             verified.bindings.extend(dependencies.bindings);
             dependencies.report
         };

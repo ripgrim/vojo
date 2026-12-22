@@ -167,7 +167,13 @@ async fn main() -> Result<()> {
                 } else {
                     None
                 };
-                server::serve(root, pid).await?;
+                let result = server::serve(root, pid).await;
+                #[cfg(windows)]
+                if let (Some(log), Err(error)) = (&_log, &result) {
+                    // Rust reports main's error after the redirected handle is dropped.
+                    launch::log_failure(log, error);
+                }
+                result?;
             }
         }
         Some(Command::Status { root }) => println!(

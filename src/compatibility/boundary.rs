@@ -28,7 +28,7 @@ const CONTRACTS: &[Contract] = &[
     },
     Contract {
         name: "property_value48",
-        layout: "48 bytes aligned16; tags0,1,2,3,4,6,7,8; Parent saved tag255 converts to native Rc tag14",
+        layout: "48 bytes aligned16; tags0,1,2,3,4,6,7,8; Parent saved tag255 converts to native Rc tag15",
         ownership: "borrowed inputs cloned; returned owned strings and Rc values dropped by native functions",
         guards: &[
             "abi_saved_value",
@@ -163,12 +163,9 @@ pub(super) fn approve(
             );
         }
     } else {
-        for name in [
-            "abi_value_clone",
-            "abi_value_drop",
-            "drop_result",
-            "ImageButton.Image.getter",
-        ] {
+        // The other result and Image getter branches are now direct code,
+        // checked by the complete function and reflected callback guards.
+        for name in ["abi_saved_value", "abi_value_drop"] {
             ensure!(
                 verified.bindings.contains_key(&format!("table/{name}")),
                 "Missing boundary dispatch selector: {name}"
@@ -221,7 +218,7 @@ pub(super) fn approve(
     }
     Ok(
         json!({"approved":true,"scope":"vojo_native_abi_boundary","platform":if mac {"macos_arm64"}else{"windows_x86_64"},
-        "contracts":CONTRACTS.iter().map(|c|json!({"name":c.name,"layout":if mac{c.layout.replace("tag14","tag15").replace("Output R9","Output x3")}else{c.layout.to_string()},"ownership":c.ownership,"guards":c.guards})).collect::<Vec<_>>(),
+        "contracts":CONTRACTS.iter().map(|c|json!({"name":c.name,"layout":if mac{c.layout.replace("Output R9","Output x3")}else{c.layout.to_string()},"ownership":c.ownership,"guards":c.guards})).collect::<Vec<_>>(),
         "dynamic_selectors":["registry Name/Truss","descriptor ancestry and destruction hooks","property getter/setter","script source cast and TypeId","instance destructor and layout"],
         "engine_internal_equivalence_claimed":false}),
     )

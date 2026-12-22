@@ -7,4 +7,4 @@ Two builds are attached. Download the one for your computer:
 
 Vojo automatically discovers native bindings and verifies compatible Studio builds in disposable projects before connecting. Verification includes script and object edits, recovery save/reopen, and temporary session cleanup. Results are cached per Studio build and verifier revision; unverified changes are refused.
 
-Windows is tested with Studio 0.10.1. **macOS is a preview:** the macOS build installs, updates, and runs the local server and MCP, but it refuses to connect to Studio until Studio 0.11.1 for macOS passes verification.
+The Windows x64 and macOS arm64 bindings target Vortex Studio 0.11.1. Each installation must pass verification before Vojo connects.

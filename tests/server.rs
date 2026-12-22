@@ -25,6 +25,21 @@ fn local_data() -> std::path::PathBuf {
     }
 }
 struct ChildGuard(Child);
+#[cfg(windows)]
+#[test]
+fn detached_start_reports_the_child_error() {
+    let dir = tempfile::tempdir().unwrap();
+    let output = vojo()
+        .args(["serve", "--background", "--pid", "4294967295", "--root"])
+        .arg(dir.path())
+        .env("LOCALAPPDATA", dir.path())
+        .output()
+        .unwrap();
+    assert!(!output.status.success());
+    let error = String::from_utf8_lossy(&output.stderr);
+    assert!(error.contains("Studio PID no longer exists"), "{error}");
+    assert!(error.contains("server.log"), "{error}");
+}
 impl Drop for ChildGuard {
     fn drop(&mut self) {
         let _ = self.0.kill();

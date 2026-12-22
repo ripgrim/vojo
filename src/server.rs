@@ -56,13 +56,17 @@ fn same_root(a: &Path, b: &Path) -> bool {
 pub async fn background(root: &Path, pid: Option<u32>) -> Result<Endpoint> {
     let dir = state_dir(root)?;
     fs::create_dir_all(&dir)?;
+    let log = dir.join("server.log");
+    #[cfg(windows)]
+    let start = fs::metadata(&log).map_or(0, |meta| meta.len());
     let child = crate::launch::spawn(root, pid)?;
     for _ in 0..600 {
         if let Some(status) = child.exit_code()? {
-            anyhow::bail!(
-                "Server exited ({status}); inspect {}",
-                dir.join("server.log").display()
-            );
+            #[cfg(windows)]
+            if let Some(detail) = crate::launch::failure_detail(&log, start, child.pid) {
+                anyhow::bail!("Server exited ({status}): {detail}\nLog: {}", log.display());
+            }
+            anyhow::bail!("Server exited ({status}); inspect {}", log.display());
         }
         if let Ok(ep) = endpoint(root)
             && ep.pid == child.pid

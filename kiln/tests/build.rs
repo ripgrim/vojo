@@ -147,3 +147,92 @@ fn map_matches_editor_paths_and_script_classes() {
     assert!(map.contains("LocalScript") && map.contains("src/ReplicatedStorage/Nested/init.luau"));
     assert!(!map.contains("Ignored"));
 }
+
+#[test]
+fn arrows_compile_in_jsx_and_recover_in_vojo() {
+    let d = project();
+    let root = d.path();
+    let file = "src/ReplicatedStorage/App.luaux";
+    let source = r#"local React = require(script.Parent.React)
+const Button = (p: {name: string}) => (
+    <TextButton Text={p.name} Activated={() => {
+        const { name: title } = p
+        let [label, id] = getLabel(title)
+        print(label)
+    }} />
+)
+local render = item => <Button name={item.name} />
+return render"#;
+    write(root, file, source);
+    write(root, "src/ReplicatedStorage/Plain.luau", "return '() => 2'");
+    build(root, true);
+    let mut child = Command::new(env!("CARGO_BIN_EXE_kiln"))
+        .arg(root)
+        .arg("--vojo")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut reader = BufReader::new(child.stdout.take().unwrap());
+    let mut snapshot = || -> Value {
+        writeln!(child.stdin.as_mut().unwrap(), "snapshot").unwrap();
+        let mut line = String::new();
+        reader.read_line(&mut line).unwrap();
+        serde_json::from_str(&line).unwrap()
+    };
+    let all = snapshot();
+    let app = all[0]["source"].as_str().unwrap();
+    assert!(app.contains("function(p: {name: string})"));
+    assert!(app.contains("[React.Event.Activated] = function()"));
+    assert!(app.contains("React.createElement(Button,"));
+    assert!(app.contains("local title = __kiln0.name"));
+    assert!(!app.contains("=>"));
+    assert!(app.contains("local Button") && app.contains("local label, id = getLabel(title)"));
+    assert_eq!(app.lines().count(), source.lines().count());
+    assert_eq!(all[3]["source"], "return '() => 2'");
+    write(
+        root,
+        file,
+        "local React = require(script.Parent.React)\nreturn <TextButton Activated={() => } />",
+    );
+    let bad = snapshot();
+    assert!(
+        bad["error"]
+            .as_str()
+            .unwrap()
+            .contains("App.luaux:2:34: expected an expression"),
+        "{bad}"
+    );
+    write(root, file, "const n = 0\nreturn () => { n += 1 }");
+    let err = snapshot();
+    assert!(
+        err["error"]
+            .as_str()
+            .unwrap()
+            .contains("App.luaux:2:16: cannot reassign const 'n'"),
+        "{err}"
+    );
+    write(root, file, "const [n, setN] = hook()\nsetN = nil");
+    let err = snapshot();
+    assert!(
+        err["error"]
+            .as_str()
+            .unwrap()
+            .contains("App.luaux:2:1: cannot reassign const 'setN'"),
+        "{err}"
+    );
+    write(
+        root,
+        file,
+        "let [n, setN] = hook()\nreturn (value: number) => value * 2",
+    );
+    assert!(
+        snapshot()[0]["source"]
+            .as_str()
+            .unwrap()
+            .contains("value * 2 end")
+    );
+    assert!(snapshot().is_null());
+    drop(child.stdin.take());
+    assert!(child.wait().unwrap().success());
+}

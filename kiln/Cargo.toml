@@ -10,6 +10,7 @@ publish = false
 [dependencies]
 anyhow = "1"
 clap = { version = "4.5", features = ["derive"] }
+full_moon = { version = "2.2", features = ["luau"] }
 globset = "0.4"
 luaux = "=0.2.0"
 serde = { version = "1", features = ["derive"] }

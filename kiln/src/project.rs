@@ -144,22 +144,27 @@ fn compile(file: &str, text: &str, config: &luaux::Config) -> Result<String> {
         return Ok(text.to_string());
     }
     use luaux::config::BackendKind;
-    match config.backend {
-        BackendKind::Table => luaux::compile_verified(text, &luaux::Table, config),
-        BackendKind::Element => luaux::compile_verified(text, &luaux::Element, config),
-    }
-    .map(|(output, _warnings)| output)
-    .map_err(|e| {
-        let before = text.get(..e.offset).unwrap_or(text);
-        let line =
-            before.lines().count() + usize::from(before.ends_with('\n') || before.is_empty());
-        let column = before.rsplit('\n').next().unwrap().chars().count() + 1;
-        anyhow::anyhow!(
-            "{file}:{line}:{column}: {} {}",
-            e.message,
-            e.help.unwrap_or_default()
-        )
-    })
+    crate::syntax::lower(text)
+        .and_then(|source| {
+            let text = &source.text;
+            match config.backend {
+                BackendKind::Table => luaux::compile_verified(text, &luaux::Table, config),
+                BackendKind::Element => luaux::compile_verified(text, &luaux::Element, config),
+            }
+            .map_err(|e| source.remap(e))
+        })
+        .map(|(output, _warnings)| output)
+        .map_err(|e| {
+            let before = text.get(..e.offset).unwrap_or(text);
+            let line =
+                before.lines().count() + usize::from(before.ends_with('\n') || before.is_empty());
+            let column = before.rsplit('\n').next().unwrap().chars().count() + 1;
+            anyhow::anyhow!(
+                "{file}:{line}:{column}: {} {}",
+                e.message,
+                e.help.unwrap_or_default()
+            )
+        })
 }
 
 fn script(relative: &str, file: String, source: String) -> Result<Script> {

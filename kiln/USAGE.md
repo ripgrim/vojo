@@ -19,6 +19,57 @@ A minimal project has `name = "Demo"` in `kiln.toml` and a file like `src/Replic
 
 Use the same service folders and script suffixes as Vojo under `src`. A folder's `init.luau` or `init.luaux` defines its parent script. LuauX reads factory settings and input filters from `luaux.toml`. To keep the editor's `sourcemap.json` up to date, set `sourcemap = true` at the top of `kiln.toml`. The LuauX language server manages its own generated documents.
 
+## Declarations
+
+In `.luaux`, use `const` for a binding with an initial value and `let` when the binding can change. Both compile to Luau `local`. Existing `local` declarations still work.
+
+```luau
+const React = require(script.Parent.Packages).React
+const Counter = () => {
+    const [count, setCount] = React.useState(0)
+    return <TextButton Text={tostring(count)} Activated={() => setCount(count + 1)} />
+}
+
+let selected: number
+selected = 1
+selected += 1
+return Counter
+```
+
+Kiln rejects assignments to a `const` binding, including inside callbacks. Fields and elements of a table can still change. A nested declaration or parameter can shadow an outer binding. The same rules work with named functions such as `const function Counter() ... end`.
+
+Use flat brackets with `const` or `let` to bind multiple return values. Kiln emits `local count, setCount = React.useState(0)` directly. Skip a value with `const [, dispatch] = React.useReducer(reducer, initial)`. For a Luau array, unpack it explicitly with `let [first, second] = table.unpack(items)`.
+
+Use braces for named fields from a table or component props. A colon renames a field. Kiln evaluates the initializer once and reads fields in order. Missing fields follow Luau indexing rules. Patterns are flat and support trailing commas.
+
+```luau
+const { name, price } = item
+const { equipped: remove, onPress } = props
+let { x, y } = getPosition()
+x += 1
+```
+
+## Arrow functions
+
+Kiln accepts arrows in `.luaux` files with either backend. Parameters use Luau types. A single untyped name can omit parentheses.
+
+```luau
+const double = (n: number) => n * 2
+const makeItem = name => ({ name = name })
+const Reset = (props: {onReset: () -> ()}) => (
+    <TextButton Text="Reset" Activated={() => props.onReset()} />
+)
+const save = () => {
+    const item = makeItem("New")
+    store(item)
+    return item
+}
+```
+
+Expression bodies return their result, including multiple return values. Braces enclose Luau statements and require an explicit `return` for a result. To return a table directly, wrap it in parentheses as in `makeItem`. Use `->` for Luau function types and `=>` for function values. Arrows become ordinary Luau closures at build time.
+
+The project-local Pulse editor uses the same arrow compiler. Re-run `npm run editor` to load the updated extension. Standalone upstream LuauX tools do not include this Kiln extension. Plain `.luau` and `.lua` files pass through unchanged.
+
 ## Optional packages
 
 ```toml

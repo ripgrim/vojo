@@ -1,5 +1,9 @@
 mod bundle;
+mod declarations;
 mod project;
+mod syntax;
+#[cfg(test)]
+mod syntax_tests;
 mod vrtx;
 
 use anyhow::{Context, Result, ensure};

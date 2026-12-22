@@ -26,14 +26,14 @@ function outputMessage(resource,level,message){
   if(length!==bytes||row.add(104).readU8()!==outputLevels[level]||(length?row.add(32).readPointer().readUtf8String(length):'')!==message)throw new Error('Output append readback mismatch');
   return{delivered:true,level,history_count:size,revision:history.add(32).readU64().toString()};
  }finally{
-  if(buffer&&!buffer.isNull()&&!consumed)freeNative(getHeap(),0,buffer);
+  if(buffer&&!buffer.isNull()&&!consumed)freeBuffer(buffer);
   borrowed.delete(keep);
  }
 }
 Interceptor.attach(nativeAddress('output_frame'),{
  onEnter(args){
   outputFrames++;
-  // R9 is the scoped ResMut wrapper. Never retain its pointee after this callback.
+  // Argument four is the scoped ResMut wrapper. Never retain its pointee after this callback.
   for(let n=0;n<8&&outputQueue.length;n++){
    const job=outputQueue.shift();clearTimeout(job.timer);
    try{

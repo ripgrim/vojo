@@ -1,7 +1,7 @@
 //! Reflected callback contracts captured from the disposable reference project.
 //! These checks complement discovery; they never turn a partial probe into an
 //! attachment permission.
-use super::{Binding, Pe, candidates, imports, instructions};
+use super::{Binding, Image, Pe, candidates, imports, instructions};
 use anyhow::{Context, Result, bail, ensure};
 use iced_x86::{Decoder, DecoderOptions, FlowControl, Instruction, Mnemonic, OpKind, Register};
 use serde::{Deserialize, Serialize};
@@ -295,7 +295,7 @@ pub(super) fn function_body<'a>(
     let section = pe
         .sections
         .iter()
-        .find(|s| s.flags & 0x20000000 != 0 && rva >= s.rva && rva < s.rva + s.size.min(s.raw_size))
+        .find(|s| s.executable() && rva >= s.rva && rva < s.rva + s.size.min(s.raw_size))
         .context("Callback is not executable")?;
     let end = ranges
         .range(rva..)
@@ -505,7 +505,7 @@ fn validate_descriptors(
     family: &Family,
 ) -> Result<BTreeMap<String, Binding>> {
     let pe = Pe::parse(bytes)?;
-    let ranges = candidates::ranges(&pe)?;
+    let ranges = pe.ranges()?;
     let actual_imports = imports::read(&pe)?;
     ensure!(
         family.schema == 1 && !family.functions.is_empty(),
@@ -953,7 +953,7 @@ mod tests {
         assert_eq!(report["behavioral_probe_passed"], true);
         assert_eq!(report["session_cleanup"], true);
         let pe = Pe::parse(&bytes).unwrap();
-        let ranges = candidates::ranges(&pe).unwrap();
+        let ranges = pe.ranges().unwrap();
         let mut family = Family {
             schema: 1,
             descriptors: report["descriptors"].clone(),

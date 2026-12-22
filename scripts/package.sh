@@ -29,7 +29,7 @@ graph=$(mktemp)
 trap 'rm -f "$graph"' EXIT
 cargo metadata --locked --filter-platform "$target" --format-version 1 > "$graph"
 # Keep notices only for crates linked into this platform's binary.
-python3 -I - "$graph" "$stage/RUST-LICENSES.json" licenses/iced-x86-MIT.txt licenses/objc2-MIT.txt <<'PY'
+python3 -I - "$graph" "$stage/RUST-LICENSES.json" licenses/iced-x86-MIT.txt licenses/objc2-MIT.txt licenses/yaxpeax-arm-0BSD.txt <<'PY'
 import json, sys
 graph = json.load(open(sys.argv[1]))
 path = sys.argv[2]
@@ -53,6 +53,8 @@ for dep in libraries:
     # The pinned iced-x86 crate omits its license file from the crate archive.
     if dep["package_name"] == "iced-x86" and dep["package_version"] == "1.21.0":
         dep["licenses"] = [{"license": "MIT", "text": open(sys.argv[3]).read()}]
+    if dep["package_name"] == "yaxpeax-arm" and dep["package_version"] == "0.5.0":
+        dep["licenses"] = [{"license": "0BSD", "text": open(sys.argv[5]).read()}]
     # The pinned objc2 crates (macOS only) also omit their license files.
     if dep["package_name"] in ("objc2-core-foundation", "objc2-io-kit") and dep["package_version"] == "0.3.2":
         dep["licenses"] = [{"license": "MIT", "text": open(sys.argv[4]).read()}]

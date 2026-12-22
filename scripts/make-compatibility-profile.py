@@ -88,8 +88,14 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser()
     parser.add_argument('studio', type=Path)
     parser.add_argument('output', type=Path)
+    parser.add_argument('--macos-arm64', action='store_true', help='Generate arm64 static evidence only')
     args = parser.parse_args()
-    profile = generate(args.studio)
+    if args.macos_arm64:
+        from macos_profile import generate as macos_profile
+        profile = macos_profile(args.studio)
+        profile['contract_sha256'] = hashlib.sha256(json.dumps(profile, sort_keys=True, separators=(',', ':')).encode()).hexdigest()
+    else:
+        profile = generate(args.studio)
     args.output.parent.mkdir(parents=True, exist_ok=True)
     args.output.write_text(json.dumps(profile, indent=2)+'\n', encoding='utf8')
     print(json.dumps({'abi': profile['abi'], 'targets': len(profile['targets']), 'contract_sha256': profile['contract_sha256']}))

@@ -1,9 +1,9 @@
 // Loaded in the same Frida script as agent.js. Verified native ABI only.
-const setPropertyNative=new NativeFunction(nativeAddress('set_property'),'pointer',['pointer','pointer','pointer']);
+const setPropertyNative=resultFunction('set_property',8,['pointer','pointer']);
 const dropPropertyNative=new NativeFunction(nativeAddress('drop_property'),'void',['pointer']);
-const resolveInstanceNative=new NativeFunction(nativeAddress('resolve_instance'),'pointer',['pointer','pointer','uint64']);
+const resolveInstanceNative=resultFunction('resolve_instance',7,['pointer','uint64']);
 const dropResolvedNative=new NativeFunction(nativeAddress('drop_resolved'),'void',['pointer']);
-const getPropertyNative=new NativeFunction(nativeAddress('get_property'),'pointer',['pointer','pointer','pointer','uint64']);
+const getPropertyNative=resultFunction('get_property',8,['pointer','pointer','uint64']);
 const typeTags={Bool:0,Number:1,Integer:1,String:2,Vector3:3,Vector2:4,Color3:6,UDim:7,UDim2:8};
 const typeLengths={Vector3:3,Vector2:2,Color3:3,UDim:2,UDim2:4};
 const spec=(type,extra={})=>({type,...extra});
@@ -73,9 +73,14 @@ function scopedPropertyRead(activeContext){
  }catch(error){j.error=error;}
 }
 let originalTreeInner;
-const treeInnerCallback=new NativeCallback((out,ctx,closure)=>{scopedPropertyRead(ctx);return originalTreeInner(out,ctx,closure);},'pointer',['pointer','pointer','pointer']);
+const treeResult=macArm?Array(7).fill('uint64'):'pointer';
+const treeArgs=macArm?['pointer','pointer']:['pointer','pointer','pointer'];
+const treeInnerCallback=new NativeCallback((...args)=>{
+ scopedPropertyRead(args[macArm?0:1]);
+ return originalTreeInner(...args);
+},treeResult,treeArgs);
 const treeInnerOriginal=Interceptor.replaceFast(nativeAddress('tree_inner'),treeInnerCallback);
-originalTreeInner=new NativeFunction(treeInnerOriginal,'pointer',['pointer','pointer','pointer']);
+originalTreeInner=new NativeFunction(treeInnerOriginal,treeResult,treeArgs);
 Interceptor.flush();
 function propertyRecord(handle,entry,names){
  if(!Array.isArray(names)||names.length>64||new Set(names).size!==names.length)throw new Error('Invalid property list');
@@ -96,7 +101,7 @@ const descriptorRangeCache=new Map();
 function describeResolved(resolved,entry){
  const module=Process.mainModule;
  const rva=(p,executable=false)=>{
-  if(p.isNull()||p.compare(module.base)<0||p.compare(module.base.add(module.size))>=0)throw new Error('Descriptor pointer outside Studio module');
+  if(p.isNull()||p.compare(module.base)<0||p.compare(module.base.add(imageSize))>=0)throw new Error('Descriptor pointer outside Studio module');
   const page=p.toString().slice(0,-3);
   let range=descriptorRangeCache.get(page);
   if(!range){range=Process.findRangeByAddress(p);if(range)descriptorRangeCache.set(page,range);}
@@ -108,7 +113,7 @@ function describeResolved(resolved,entry){
  const alignment=vtable.add(16).readU64().toNumber(),size=vtable.add(8).readU64().toNumber();
  if(alignment<1||alignment>4096||(alignment&(alignment-1))!==0||size>1048576)throw new Error('Unsupported Rc vtable metadata');
  const bodyOffset=(alignment-1)&~15;
- const descriptor=allocation.add(bodyOffset+0x80).readPointer();rva(descriptor);rva(descriptor.add(0x72));
+ const descriptor=allocation.add(bodyOffset+layout.descriptor).readPointer();rva(descriptor);rva(descriptor.add(layout.creatable));
  const klass=text(descriptor.readPointer(),descriptor.add(8).readU64().toNumber());
  if(klass!==entry.class_name)throw new Error('Resolved descriptor class mismatch');
  const rows=descriptor.add(0x30).readPointer(),count=descriptor.add(0x38).readU64().toNumber();
@@ -116,23 +121,24 @@ function describeResolved(resolved,entry){
  const wanted=new Set(['Name','Parent',...Object.keys(classProperties[klass]||{})]);
  const properties={};
  for(let i=count-1;i>=0;i--){
-  const row=rows.add(i*128);rva(row);rva(row.add(127));
-  if(row.add(0x72).readU8()!==0)continue;
-  const name=text(row.add(0x40).readPointer(),row.add(0x48).readU64().toNumber());
+  const row=rows.add(i*layout.stride);rva(row);rva(row.add(layout.stride-1));
+  if(hiddenProperty(row))continue;
+  const name=text(row.add(layout.name).readPointer(),row.add(layout.name+8).readU64().toNumber());
   if(!wanted.has(name)||Object.prototype.hasOwnProperty.call(properties,name))continue;
-  const getter=row.add(0x10).readPointer(),setter=row.add(0x18).readPointer();
-  properties[name]={row:rva(row),getter:getter.isNull()?null:rva(getter,true),setter:setter.isNull()?null:rva(setter,true),flags:row.add(0x28).readU8()};
+  const getter=row.add(layout.get).readPointer(),setter=row.add(layout.set).readPointer();
+  properties[name]={row:rva(row),getter:getter.isNull()?null:rva(getter,true),setter:setter.isNull()?null:rva(setter,true),flags:row.add(layout.flags).readU8()};
  }
  for(const name of wanted)if(!Object.prototype.hasOwnProperty.call(properties,name))throw new Error('Missing selected descriptor: '+klass+'.'+name);
  const destructor=vtable.readPointer();
  const ancestry=[],seen=new Set();let current=descriptor;
  for(let depth=0;;depth++){
-  const address=rva(current);rva(current.add(0x72));
+  const address=rva(current);rva(current.add(layout.creatable));
   if(depth>=32||seen.has(address))throw new Error('Invalid descriptor ancestry');seen.add(address);
   const parent=current.add(0x40).readPointer(),hook=current.add(0x58).readPointer();
   const item={class_name:text(current.readPointer(),current.add(8).readU64().toNumber()),descriptor:address,
    parent_getter:parent.isNull()?null:rva(parent,true),destruction_hook:hook.isNull()?null:rva(hook,true)};
   ancestry.push(item);if(parent.isNull())break;
+  if(macArm){rva(parent.add(11),true);current=armParent(parent);continue;}
   rva(parent.add(7),true);const bytes=new Uint8Array(parent.readByteArray(8));
   if(bytes[0]!==0x48||(bytes[1]!==0x8d&&bytes[1]!==0x8b)||bytes[2]!==5||bytes[7]!==0xc3)throw new Error('Unverified parent descriptor getter');
   const target=parent.add(7+parent.add(3).readS32());rva(target);
@@ -142,14 +148,20 @@ function describeResolved(resolved,entry){
  let sourceCast=null;
  if(scriptClasses.includes(klass)){
   rva(vtable.add(0x27));const callback=vtable.add(0x20).readPointer();rva(callback,true);rva(callback.add(122),true);
+  let castTable;
+  if(macArm){
+   rva(callback.add(0x9b),true);castTable=armAddress(callback.add(0x94),14);
+  }else{
   const instruction=callback.add(0x60),bytes=new Uint8Array(instruction.readByteArray(8));
   if(bytes[0]!==0x48||bytes[1]!==0x8d||bytes[2]!==0x15||bytes[7]!==0xc3)throw new Error('Unverified source cast return');
-  const castTable=instruction.add(7+instruction.add(3).readS32());rva(castTable);rva(castTable.add(31));
+  castTable=instruction.add(7+instruction.add(3).readS32());
+  }
+  rva(castTable);rva(castTable.add(31));
   const castDrop=castTable.readPointer(),typeId=castTable.add(24).readPointer();
   sourceCast={callback:rva(callback,true),vtable:rva(castTable),size:castTable.add(8).readU64().toNumber(),alignment:castTable.add(16).readU64().toNumber(),
    destructor:castDrop.isNull()?null:rva(castDrop,true),type_id_callback:rva(typeId,true)};
  }
- return{class_name:klass,descriptor:rva(descriptor),creatable:descriptor.add(0x72).readU8(),factory:rva(descriptor.add(0x68).readPointer(),true),
+ return{class_name:klass,descriptor:rva(descriptor),creatable:descriptor.add(layout.creatable).readU8(),factory:rva(descriptor.add(layout.factory).readPointer(),true),
   instance_vtable:{rva:rva(vtable),size,alignment,destructor:destructor.isNull()?null:rva(destructor,true)},properties,ancestry,source_cast:sourceCast};
 }
 rpc.exports.describe=()=>enqueue(handle=>{

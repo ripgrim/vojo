@@ -147,16 +147,33 @@ pub(super) fn approve(
             );
         }
     }
-    for name in [
-        "abi_value_clone",
-        "abi_value_drop",
-        "drop_result",
-        "ImageButton.Image.getter",
-    ] {
-        ensure!(
-            verified.bindings.contains_key(&format!("table/{name}")),
-            "Missing boundary dispatch selector: {name}"
-        );
+    let mac = cfg!(target_os = "macos");
+    if mac {
+        super::arm64_profile::validate_registry(verified, registry)?;
+        for key in [
+            "data/string_vtable",
+            "metadata/ImageButton/property/Image",
+            "source/Script",
+            "source/LocalScript",
+            "source/ModuleScript",
+        ] {
+            ensure!(
+                verified.bindings.contains_key(key),
+                "Missing Mac selector: {key}"
+            );
+        }
+    } else {
+        for name in [
+            "abi_value_clone",
+            "abi_value_drop",
+            "drop_result",
+            "ImageButton.Image.getter",
+        ] {
+            ensure!(
+                verified.bindings.contains_key(&format!("table/{name}")),
+                "Missing boundary dispatch selector: {name}"
+            );
+        }
     }
     for name in [
         "resolution_rejected",
@@ -183,7 +200,7 @@ pub(super) fn approve(
         .as_object()
         .ok_or_else(|| anyhow::anyhow!("Missing class registry proof"))?;
     ensure!(
-        reference["registry"]["classes"]
+        mac || reference["registry"]["classes"]
             .as_object()
             .is_some_and(|r| r.keys().eq(classes.keys())),
         "Hierarchy class coverage changed"
@@ -203,8 +220,8 @@ pub(super) fn approve(
         }
     }
     Ok(
-        json!({"approved":true,"scope":"vojo_native_abi_boundary","platform":"windows_x86_64",
-        "contracts":CONTRACTS.iter().map(|c|json!({"name":c.name,"layout":c.layout,"ownership":c.ownership,"guards":c.guards})).collect::<Vec<_>>(),
+        json!({"approved":true,"scope":"vojo_native_abi_boundary","platform":if mac {"macos_arm64"}else{"windows_x86_64"},
+        "contracts":CONTRACTS.iter().map(|c|json!({"name":c.name,"layout":if mac{c.layout.replace("tag14","tag15").replace("Output R9","Output x3")}else{c.layout.to_string()},"ownership":c.ownership,"guards":c.guards})).collect::<Vec<_>>(),
         "dynamic_selectors":["registry Name/Truss","descriptor ancestry and destruction hooks","property getter/setter","script source cast and TypeId","instance destructor and layout"],
         "engine_internal_equivalence_claimed":false}),
     )

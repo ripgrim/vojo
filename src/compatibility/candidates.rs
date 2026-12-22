@@ -1,5 +1,5 @@
 //! Full-function discovery, deliberately separate from permission to attach.
-use super::{Pe, instructions, slice, u32_at};
+use super::{Image, Pe, instructions, slice, u32_at};
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -28,19 +28,19 @@ pub(super) struct Rules {
     pub functions: Vec<Rule>,
 }
 
-fn mapped_edges(pe: &Pe<'_>, shape: &instructions::Shape) -> bool {
+fn mapped_edges<'a>(pe: &impl Image<'a>, shape: &instructions::Shape) -> bool {
     shape.references.iter().all(|r| {
         u32::try_from(r.target).ok().is_some_and(|t| {
-            pe.sections.iter().any(|s| {
+            pe.sections().iter().any(|s| {
                 t >= s.rva
                     && t < s.end()
-                    && (r.kind != instructions::ReferenceKind::Branch || s.flags & 0x20000000 != 0)
+                    && (r.kind != instructions::ReferenceKind::Branch || s.executable())
             })
         })
     })
 }
 
-pub(super) fn ranges(pe: &Pe<'_>) -> Result<BTreeMap<u32, u32>> {
+pub(super) fn pe_ranges(pe: &Pe<'_>) -> Result<BTreeMap<u32, u32>> {
     let (start, size) = pe.directories[3];
     ensure!(
         size > 0 && size % 12 == 0,
@@ -59,7 +59,7 @@ pub(super) fn ranges(pe: &Pe<'_>) -> Result<BTreeMap<u32, u32>> {
         ensure!(
             pe.sections
                 .iter()
-                .any(|s| s.flags & 0x20000000 != 0 && begin >= s.rva && end <= s.end()),
+                .any(|s| s.executable() && begin >= s.rva && end <= s.end()),
             "Function outside executable section"
         );
         pe.rva_bytes(begin, (end - begin) as usize)?;
@@ -109,7 +109,7 @@ fn match_function(
     let anchor = slice(&body, longest.0, longest.1)?;
     let finder = memchr::memmem::Finder::new(anchor);
     let mut matches = Vec::new();
-    for section in pe.sections.iter().filter(|s| s.flags & 0x20000000 != 0) {
+    for section in pe.sections().iter().filter(|s| s.executable()) {
         let code = pe.rva_bytes(section.rva, section.size.min(section.raw_size) as usize)?;
         let mut cursor = 0;
         while let Some(index) = finder.find(&code[cursor..]) {
@@ -167,7 +167,7 @@ pub(super) fn scan(pe: &Pe<'_>, rules: &Rules) -> Result<serde_json::Value> {
         rules.schema == 1 && !rules.functions.is_empty(),
         "Unsupported discovery rules"
     );
-    let functions = ranges(pe)?;
+    let functions = pe.ranges()?;
     let mut results = Vec::new();
     for rule in &rules.functions {
         let mut matches = if rule.caller.is_some() {
@@ -224,14 +224,10 @@ pub(super) fn scan(pe: &Pe<'_>, rules: &Rules) -> Result<serde_json::Value> {
 }
 
 pub fn inspect(path: &std::path::Path) -> Result<serde_json::Value> {
-    use std::io::Read;
-    let file = std::fs::File::open(path)?;
-    ensure!(
-        file.metadata()?.len() <= super::LIMIT as u64,
-        "Executable exceeds size limit"
-    );
-    let mut bytes = Vec::new();
-    file.take(super::LIMIT as u64 + 1).read_to_end(&mut bytes)?;
+    let bytes = super::read_image(path)?;
+    if !bytes.starts_with(b"MZ") {
+        return super::macho::inspect(&bytes);
+    }
     let pe = Pe::parse(&bytes)?;
     let rules: Rules =
         serde_json::from_str(include_str!("../../compatibility/instruction-rules.json"))?;
@@ -255,7 +251,7 @@ mod tests {
             serde_json::from_str(include_str!("../../compatibility/vortex-0.10.1.json")).unwrap();
         let pe = Pe::parse(&bytes).unwrap();
         let bindings = super::super::discover(&pe, &profile).unwrap();
-        let ranges = ranges(&pe).unwrap();
+        let ranges = pe.ranges().unwrap();
         let mut rules = Rules {
             schema: 1,
             reference: crate::native::hash(&bytes),
@@ -328,7 +324,7 @@ mod tests {
         let targets: std::collections::BTreeSet<_> =
             rules.functions.iter().map(|r| r.rva).collect();
         let mut callers: BTreeMap<u32, Vec<(u32, usize)>> = BTreeMap::new();
-        for section in pe.sections.iter().filter(|s| s.flags & 0x20000000 != 0) {
+        for section in pe.sections().iter().filter(|s| s.executable()) {
             let code = pe
                 .rva_bytes(section.rva, section.size.min(section.raw_size) as usize)
                 .unwrap();

@@ -1,9 +1,9 @@
 //! Resolve PE imports by DLL and symbol, never by a displacement alone.
-use super::{Pe, u32_at, u64_at};
+use super::{Image, Pe, u32_at, u64_at};
 use anyhow::{Context, Result, bail, ensure};
 use std::collections::BTreeMap;
 
-fn name(pe: &Pe<'_>, rva: u32) -> Result<String> {
+fn name<'a>(pe: &impl Image<'a>, rva: u32) -> Result<String> {
     let mut text = Vec::new();
     for n in 0..1024 {
         let byte = pe.rva_bytes(rva.checked_add(n).context("Import name overflow")?, 1)?[0];

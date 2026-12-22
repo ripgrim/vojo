@@ -135,10 +135,6 @@ impl Bridge {
         pid: u32,
         guards: Option<&crate::compatibility::probe::ProbeCandidate>,
     ) -> Result<Self> {
-        // No macOS build is verified yet: refuse before touching the process.
-        if cfg!(not(windows)) {
-            bail!("Attaching to Studio (PID {pid}) is not yet supported on macOS");
-        }
         let before = identity(pid)?;
         let original = if guards.is_none() {
             Some(crate::compatibility::verify(&before.0)?)
@@ -187,7 +183,10 @@ impl Bridge {
             );
             check(error)?;
             b.session = frida_device_attach_sync(b.device, pid, null_mut(), null_mut(), &mut error);
+            #[cfg(windows)]
             check(error).context("Frida could not attach to Studio")?;
+            #[cfg(target_os="macos")]
+            check(error).context("Frida could not attach to Studio. macOS may require developer tools authorization or administrator permission. Vojo does not elevate privileges automatically")?;
             let source = CString::new(format!(
                 "const VOJO_BINDINGS={};\nconst VOJO_MODULE_PATH={};\nconst VOJO_PROFILE={};\nconst VOJO_PROBE={};\nconst VOJO_LOCATORS={};\nconst VOJO_EXPECTED_REGISTRY={};\n{}\n{}\n{}\n{}\n{}",
                 serde_json::to_string(&verified.bindings)?,

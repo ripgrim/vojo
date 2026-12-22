@@ -43,6 +43,9 @@ try {
         if ($dep.package_name -eq 'iced-x86' -and $dep.package_version -eq '1.21.0') {
             $dep.licenses = @([pscustomobject]@{ license = 'MIT'; text = (Get-Content -LiteralPath 'licenses/iced-x86-MIT.txt' -Raw) })
         }
+        if ($dep.package_name -eq 'yaxpeax-arm' -and $dep.package_version -eq '0.5.0') {
+            $dep.licenses = @([pscustomobject]@{ license = '0BSD'; text = (Get-Content -LiteralPath 'licenses/yaxpeax-arm-0BSD.txt' -Raw) })
+        }
         if (!@($dep.licenses | Where-Object { $_.text -and $_.text -notmatch 'NOT FOUND' }).Count) { throw "Missing license text: $($dep.package_name)" }
     }
     $licenses | ConvertTo-Json -Depth 100 | Set-Content -LiteralPath (Join-Path $stage 'RUST-LICENSES.json') -Encoding utf8NoBOM

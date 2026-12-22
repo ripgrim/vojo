@@ -1,14 +1,28 @@
 'use strict';
 // Native ABI is authorized by the embedded compatibility contract before loading.
-const readNative=new NativeFunction(nativeAddress('read_source'),'pointer',['pointer','pointer','pointer']);
-const writeNative=new NativeFunction(nativeAddress('write_source'),'bool',['pointer','pointer','uint64','pointer','uint64']);
+// On AArch64 Darwin the indirect result address is passed in x8. Let
+// libffi marshal the aggregate so x0 remains the first ordinary argument.
+function resultFunction(name,words,args){
+ if(!macArm)return new NativeFunction(nativeAddress(name),'pointer',['pointer',...args]);
+ const call=new NativeFunction(nativeAddress(name),Array(words).fill('uint64'),args);
+ return (out,...values)=>{
+  const result=call(...values);
+  if(result.length!==words)throw new Error('Invalid native result size for '+name);
+  for(let i=0;i<words;i++)out.add(i*8).writeU64(result[i]);
+  return out;
+ };
+}
+const readNative=resultFunction('read_source',7,['pointer','pointer']);
+const writeNative=new NativeFunction(nativeAddress('write_source'),macArm?'uint8':'bool',['pointer','pointer','uint64','pointer','uint64']);
 const dropString=new NativeFunction(nativeAddress('drop_string'),'void',['pointer']);
-const treeNative=new NativeFunction(nativeAddress('read_tree'),'pointer',['pointer','pointer','pointer']);
+const treeNative=resultFunction('read_tree',7,['pointer','pointer']);
 const dropResult=new NativeFunction(nativeAddress('drop_result'),'void',['pointer']);
-const createNative=new NativeFunction(nativeAddress('create_instance'),'pointer',['pointer','pointer','pointer']);
-const allocateNative=new NativeFunction(nativeAddress('allocate'),'pointer',['pointer','uint32','uint64']);
-const freeNative=new NativeFunction(Module.getGlobalExportByName('HeapFree'),'bool',['pointer','uint32','pointer']);
-const getHeap=new NativeFunction(Module.getGlobalExportByName('GetProcessHeap'),'pointer',[]);
+const createNative=resultFunction('create_instance',7,['pointer','pointer']);
+const alloc=new NativeFunction(nativeAddress('allocate'),'pointer',macArm?['uint64','uint64']:['pointer','uint32','uint64']);
+const allocateNative=macArm?((_,alignment,size)=>alloc(size,uint64(alignment))):alloc;
+const release=macArm?new NativeFunction(Module.getGlobalExportByName('free'),'void',['pointer']):new NativeFunction(Module.getGlobalExportByName('HeapFree'),'bool',['pointer','uint32','pointer']);
+const getHeap=macArm?null:new NativeFunction(Module.getGlobalExportByName('GetProcessHeap'),'pointer',[]);
+function freeBuffer(buffer){if(macArm)release(buffer);else release(getHeap(),0,buffer);}
 const borrowed=new Set();
 const services=['ReplicatedStorage','StarterPlayerScripts','StarterCharacterScripts','ServerScriptService'];
 const scriptClasses=['Script','LocalScript','ModuleScript'];
@@ -40,7 +54,7 @@ function createNode(handle,parent,className,name,probeGuard=null){
   if(tag!=='-1'){dropResult(out);throw new Error('Studio creation failed (native variant '+tag+')');}
   return out.add(8).readU64().toString();
  }finally{
-  if(!consumed){const heap=getHeap();allocations.forEach(p=>freeNative(heap,0,p));}
+  if(!consumed){allocations.forEach(freeBuffer);}
   if(probeGuard)probeGuard.check();
   borrowed.delete(keep);
  }
@@ -50,7 +64,7 @@ function readTree(handle,all=false) {
  // Private empty collapsed set: enumerate descendants without changing Explorer.
  Memory.copy(collapsed,nativeAddress('empty_collapsed_set'),32);flag.writeU8(0);
  closure.writePointer(collapsed);closure.add(8).writePointer(flag);closure.add(16).writePointer(ptr(0));
- treeNative(out,handle,closure);
+ treeNative(out,macArm?handle.readPointer():handle,closure);
  const tag=out.readS64().toString();
  if(tag==='-2')throw new Error('No editable Studio project is loaded');
  if(tag!=='-1'){dropResult(out);throw new Error('Studio hierarchy read failed');}
@@ -79,7 +93,7 @@ function readTree(handle,all=false) {
 }
 function readSource(handle,id) {
  const out=Memory.alloc(56),key=Memory.alloc(8);key.writeU64(uint64(id));
- readNative(out,handle,key);
+ readNative(out,macArm?handle.readPointer():handle,key);
  const tag=out.readS64().toString();
  if(tag!=='-1') {if(tag!=='-2')dropResult(out);throw new Error('Script source unavailable');}
  if(out.add(8).readS64().toString()==='-1')throw new Error('Script source unavailable');

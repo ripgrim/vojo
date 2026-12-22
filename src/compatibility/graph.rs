@@ -1,6 +1,6 @@
 //! Direct dependencies are followed through decoded edges, not guessed by
 //! matching common helper prologues. Unclassified indirect calls stay explicit.
-use super::{Binding, Pe, candidates, family, imports, instructions};
+use super::{Binding, Image, Pe, candidates, family, imports, instructions};
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -59,7 +59,7 @@ fn validate(pe: &Pe<'_>, graph: &Graph, roots: Vec<(u32, u32)>) -> Result<Covera
         graph.schema == 2 && !graph.nodes.is_empty(),
         "Dependency graph is missing"
     );
-    let ranges = candidates::ranges(pe)?;
+    let ranges = pe.ranges()?;
     let iat = imports::read(pe)?;
     let mut pending: VecDeque<_> = roots.into();
     let mut visited = BTreeMap::new();
@@ -294,7 +294,7 @@ mod tests {
         assert!(validate(&Pe::parse(&moved).unwrap(), &graph, vec![(0x1000, 0x1100)]).is_err());
     }
     fn generate(pe: &Pe<'_>, roots: Vec<u32>) -> Result<Graph> {
-        let ranges = candidates::ranges(pe)?;
+        let ranges = pe.ranges()?;
         let iat = imports::read(pe)?;
         let mut graph = Graph {
             schema: 2,

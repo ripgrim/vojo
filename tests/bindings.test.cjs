@@ -38,3 +38,47 @@ test('checks complete dependency bodies while reusing a mapped memory range',()=
  changed.memory[300]^=1;
  assert.throws(changed.run,/Loaded signature changed: dependency/);
 });
+
+const macProfile=require('../compatibility/vortex-0.11.1-macos-arm64.json');
+function macFixture(){
+ const f=fixture(),c=f.context,mod=c.Process.mainModule;
+ c.VOJO_PROFILE={abi:macProfile.abi};
+ c.VOJO_LOCATORS={text_end:256,const_end:480,image_end:512};
+ c.VOJO_MODULE_PATH=mod.path='/Applications/Vortex Studio.app/Contents/MacOS/VortexStudio';
+ c.Process.platform='darwin';c.Process.arch='arm64';mod.size=256;
+ c.Process.findRangeByAddress=p=>{
+  const code=p.value<mod.base.value+256;
+  return {base:mod.base.add(code?0:256),size:256,protection:code?'r-x':'r--',file:{path:mod.path}};
+ };
+ c.VOJO_BINDINGS.empty_collapsed_set={rva:300,pattern:Array(32).fill(0x90),relocations:[],executable:false};
+ return f;
+}
+test('Apple Silicon validates __DATA_CONST beyond the reported __TEXT size',()=>{
+ const f=macFixture();f.run();
+ assert.equal(f.context.nativeAddress('empty_collapsed_set').value,0x140000000+300);
+ for(const change of [
+  c=>c.Process.arch='x64',
+  c=>c.Process.mainModule.path=c.VOJO_MODULE_PATH.toLowerCase(),
+  c=>c.VOJO_BINDINGS.entry.relocations[0].target_rva=512,
+  c=>c.VOJO_BINDINGS.empty_collapsed_set.executable=true,
+  c=>c.VOJO_LOCATORS.const_end=310,
+  c=>c.Process.findRangeByAddress=()=>({base:c.Process.mainModule.base,size:512,protection:'rwx'}),
+  c=>c.Process.findRangeByAddress=()=>({base:c.Process.mainModule.base,size:512,protection:'r-x',file:{path:'/other'}})
+ ]){const bad=macFixture();change(bad.context);assert.throws(bad.run);}
+});
+test('arm64 aggregate returns preserve arguments, result width and allocator order',()=>{
+ const f=macFixture();f.run();
+ const calls=[],exports=[],out=[];
+ const js=fs.readFileSync(require('node:path').join(__dirname,'../agents/agent.js'),'utf8');
+ Object.assign(f.context,{
+  Module:{getGlobalExportByName(name){exports.push(name);return name;}},
+  uint64:Number,nativeAddress:n=>n,
+  NativeFunction:function(name,ret,args){return(...values)=>{calls.push([name,values]);if(Array.isArray(ret))return ret.map((_,i)=>i+1);};},
+  out:{add:i=>({writeU64:n=>out.push([i,n])})}
+ });
+ vm.runInNewContext(js.slice(0,js.indexOf('const borrowed'))+
+  'readNative(out,11,12);allocateNative(0,8,80);freeBuffer(31);',f.context);
+ assert.deepEqual(calls,[['read_source',[11,12]],['allocate',[80,8]],['free',[31]]]);
+ assert.deepEqual(exports,['free']);
+ assert.deepEqual(out,Array.from({length:7},(_,i)=>[i*8,i+1]));
+});

@@ -49,7 +49,12 @@ pub(super) fn verifier_id() -> &'static str {
             include_str!("graph.rs"),
             include_str!("imports.rs"),
             include_str!("instructions.rs"),
+            include_str!("macho.rs"),
+            include_str!("arm64.rs"),
+            include_str!("arm64_profile.rs"),
+            super::arm64_profile::PROFILE,
             include_str!("owned.rs"),
+            include_str!("owned_unix.rs"),
             include_str!("probe.rs"),
             include_str!("vrtx.rs"),
             include_str!("../../agents/verify-bindings.js"),
@@ -83,7 +88,7 @@ pub(super) fn publish(artifact: &Verified, proof: &Value) -> Result<()> {
         proof["automatic_compatibility_approved"] == true
             && proof["session_cleanup"] == true
             && proof["behavioral_probe_passed"] == true
-            && proof["known_build_allowlist_used"] == false
+            && proof["known_build_allowlist_used"] == cfg!(target_os = "macos")
             && proof["file_sha256"] == artifact.file_sha256
             && proof["boundary"]["approved"] == true,
         "Incomplete compatibility proof cannot be cached"
@@ -130,7 +135,7 @@ fn validate_receipt(receipt: Receipt, hash: &str) -> Result<Verified> {
         "Compatibility receipt is stale or incomplete"
     );
     ensure!(
-        receipt.proof["known_build_allowlist_used"] == false
+        receipt.proof["known_build_allowlist_used"] == cfg!(target_os = "macos")
             && receipt.proof["boundary"]["approved"] == true
             && receipt.proof["boundary"]["scope"] == "vojo_native_abi_boundary",
         "Compatibility receipt has no boundary approval"
@@ -150,21 +155,10 @@ fn validate_receipt(receipt: Receipt, hash: &str) -> Result<Verified> {
 }
 
 /// Studio's own login session, which disposable verification copies.
-#[cfg(windows)]
 fn studio_session() -> Result<PathBuf> {
     Ok(crate::platform::local_data()?.join("VortexStudio/session.json"))
 }
-#[cfg(not(windows))]
-fn studio_session() -> Result<PathBuf> {
-    Err(crate::platform::unsupported(
-        "Disposable Studio verification",
-    ))
-}
 pub(crate) async fn ensure_for_pid(pid: u32) -> Result<()> {
-    // No macOS build is verified yet: refuse before inspecting the process.
-    if cfg!(not(windows)) {
-        anyhow::bail!("Attaching to Studio (PID {pid}) is not yet supported on macOS");
-    }
     let before = crate::native::identity(pid)?;
     let path = before.0.clone();
     let hash =

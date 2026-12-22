@@ -14,6 +14,7 @@ clap = { version = "4.5", features = ["derive"] }
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 memchr = "2"
+gimli = { version = "=0.32.3", default-features = false, features = ["read", "std"] }
 iced-x86 = { version = "=1.21.0", default-features = false, features = ["std", "decoder", "instr_info"] }
 zstd = { version = "=0.13.3", default-features = false }
 sha2 = "0.10"
@@ -26,6 +27,9 @@ reqwest = { version = "0.12", default-features = false, features = ["json", "rus
 uuid = { version = "1", features = ["v4"] }
 tempfile = "3"
 zip = { version = "=0.6.6", default-features = false, features = ["deflate"] }
+object = { version = "=0.37.3", default-features = false, features = ["read_core", "macho", "std", "unaligned"] }
+yaxpeax-arm = { version = "=0.5.0", default-features = false }
+yaxpeax-arch = { version = "=0.3.2", default-features = false }
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61", features = ["Win32_Storage_FileSystem", "Win32_Foundation", "Win32_Security", "Win32_Security_Authorization", "Win32_System_Threading", "Win32_System_JobObjects", "Win32_System_Console", "Win32_System_Com", "Win32_System_Registry", "Win32_UI_Shell", "Win32_UI_Shell_Common", "Win32_UI_WindowsAndMessaging"] }

@@ -1,0 +1,559 @@
+{
+  "schema": 1,
+  "abi": "vortex-0.11.1-macos-arm64",
+  "reference_sha256": "87bbfc9fb08f670a40822b8c6db711e7a370c83513a47b003a92982224108045",
+  "targets": {
+    "editor_frame": {
+      "rva": 2817504,
+      "length": 19444,
+      "sha256": "035e750a25fbab867af04894f336e5a1e0ffe28ee99265e5aeced9c68e715e51",
+      "executable": true
+    },
+    "read_source": {
+      "rva": 1272528,
+      "length": 1344,
+      "sha256": "39d0e0d6f6411281f7dac4b273b3ccff1cdd0fbd46b3fb02003c97947c35ae0c",
+      "executable": true
+    },
+    "write_source": {
+      "rva": 2816288,
+      "length": 1216,
+      "sha256": "841dced896827f7cd98731290cc96f069dfc8d3fd263e64f82f8412bacc4c9bc",
+      "executable": true
+    },
+    "drop_string": {
+      "rva": 1175992,
+      "length": 20,
+      "sha256": "e742738a2bbafabeaefe6cebcc46af516d6e56ff96b8d9a91466621c08a9981d",
+      "executable": true
+    },
+    "read_tree": {
+      "rva": 1197004,
+      "length": 1216,
+      "sha256": "e58e707363625436f9649495c66213749b820556439141b3cf2f68cbce1b3cb3",
+      "executable": true
+    },
+    "drop_result": {
+      "rva": 1177392,
+      "length": 192,
+      "sha256": "ce81085b6a8d3f30c2c50d9d0ff3edda7de24ea9c3626ccfeaede82dd0e56c0e",
+      "executable": true
+    },
+    "create_instance": {
+      "rva": 1264012,
+      "length": 3008,
+      "sha256": "e857f69e1a296227107720e434570ddb727d65f95d7b954822d965dd607ad32f",
+      "executable": true
+    },
+    "allocate": {
+      "rva": 3968,
+      "length": 104,
+      "sha256": "01db92d748de86efb18058a5bde09e74cd2e48fd79336d904b3cc8f7dc16b3b1",
+      "executable": true
+    },
+    "set_property": {
+      "rva": 1276020,
+      "length": 1656,
+      "sha256": "ba6f6de77ecfb209c38fc8f41fa60f4850336ffbdc4c3813facbb2217d08033f",
+      "executable": true
+    },
+    "drop_property": {
+      "rva": 1165504,
+      "length": 216,
+      "sha256": "a0d1741c1c90e8812a41fe9b9e24db20289e3e0c6f084e406aa88e5c33d19f5b",
+      "executable": true
+    },
+    "resolve_instance": {
+      "rva": 1526248,
+      "length": 164,
+      "sha256": "b1fa577e06cc67bbbc338968af2e0a728cb37b4cf91188b9eb611124d6824c71",
+      "executable": true
+    },
+    "drop_resolved": {
+      "rva": 1171464,
+      "length": 332,
+      "sha256": "a03d66f18ba83efa6e0a6830ebc8bdbc8885c9a135b13a739719a21c5e2aadd3",
+      "executable": true
+    },
+    "get_property": {
+      "rva": 84600160,
+      "length": 212,
+      "sha256": "cb2bc8f3ee356d79f68fbb3ad725cda0bde77c6f33c5d8b6559e7295572178ed",
+      "executable": true
+    },
+    "tree_inner": {
+      "rva": 2788224,
+      "length": 2796,
+      "sha256": "680823daa3ede5563a890bd688a092aff8cf5f18be65e762ad873ececec8d871",
+      "executable": true
+    },
+    "append_output": {
+      "rva": 695728,
+      "length": 496,
+      "sha256": "ddf735ccc5f8bb8c6b4c6ae26ea56988103098f676f10045c15314d49d37db71",
+      "executable": true
+    },
+    "output_frame": {
+      "rva": 2364440,
+      "length": 2056,
+      "sha256": "846dd6ba4f0722bd8ed3b8b00ec8ebb41aa74b5dcf18feae218a12b80b4ec7e6",
+      "executable": true
+    },
+    "abi_value_drop": {
+      "rva": 1177584,
+      "length": 236,
+      "sha256": "85bb39538c7b0421206a2d78628c9db5c8a6222fd820559e52a8abfc3f53f4eb",
+      "executable": true
+    },
+    "abi_saved_value": {
+      "rva": 1495592,
+      "length": 864,
+      "sha256": "1e46bd1e82c3648ad4315633e9c15c3cb13352aca21b0662e1df5839b21e115c",
+      "executable": true
+    },
+    "abi_resolve_inner": {
+      "rva": 95958480,
+      "length": 284,
+      "sha256": "ad4b1bf3085cce957c89e87b612e0978f0b0f8b7128e2f47fcadfa1ef5c74549",
+      "executable": true
+    },
+    "abi_rc_drop_body": {
+      "rva": 97881664,
+      "length": 2616,
+      "sha256": "20294bbfb879557120d13264aa63c54510b958ee7b1742699b545ebb97e6b519",
+      "executable": true
+    },
+    "abi_rc_release": {
+      "rva": 99016012,
+      "length": 172,
+      "sha256": "adb0ad39834ff06bb8a2c3bcffdc6652ed1d1239222059ad36090213b5837e3a",
+      "executable": true
+    },
+    "abi_source_set": {
+      "rva": 1320104,
+      "length": 1440,
+      "sha256": "2e124aea05b6e6ecbd235bcd93fcae0efb38c673c288f20946426360a2f6cd0f",
+      "executable": true
+    },
+    "abi_source_dispatch": {
+      "rva": 101869448,
+      "length": 508,
+      "sha256": "4ed51de8beaa7d700f19b6bcb4fcc02d8a20a3e22f7bc2cd28b9e378a4caffd8",
+      "executable": true
+    },
+    "abi_source_write": {
+      "rva": 101609356,
+      "length": 728,
+      "sha256": "eb0b0795e428ed2b13584cc8de9c639ff94773296dbf047686a3b8093a17ba6f",
+      "executable": true
+    },
+    "abi_source_read": {
+      "rva": 101611632,
+      "length": 260,
+      "sha256": "d707678fc74d5b1be2f7b47c29f8e7b5416864bf31336df6190ed7eed69f940f",
+      "executable": true
+    },
+    "abi_tree_walk": {
+      "rva": 95906184,
+      "length": 380,
+      "sha256": "8f138b09ef7f69ef406b4dfd8a8b00a53153ae82f04ec77d15ebb1cc013318bf",
+      "executable": true
+    },
+    "abi_tree_row": {
+      "rva": 2793580,
+      "length": 884,
+      "sha256": "597f58ac16c3b52e3a4b95713befcd96d1537b5bb3a2fb26f7e873a0cbef5376",
+      "executable": true
+    },
+    "abi_create_inner": {
+      "rva": 98112464,
+      "length": 1776,
+      "sha256": "1ea0a8666d4b2a7ead2cfb2d488b4ffb95f71d1463dbb9940567200ea997d453",
+      "executable": true
+    },
+    "abi_construct": {
+      "rva": 84876140,
+      "length": 568,
+      "sha256": "5f3e3ce315c803d754cf0a5df109dfdabd1262678b3e3addd14498b9eacff966",
+      "executable": true
+    },
+    "abi_construct_context": {
+      "rva": 82417844,
+      "length": 664,
+      "sha256": "441093f6ee7fe9fe89e36356aa10a87cb259f3da53ed1c466a33623597f7a5b3",
+      "executable": true
+    },
+    "abi_construct_dispatch": {
+      "rva": 98112108,
+      "length": 356,
+      "sha256": "7e0961c547e02c98b69222d9bb368c89faffb6a0ce93ffb1dfb5d2d3fa240981",
+      "executable": true
+    },
+    "abi_factory_dispatch": {
+      "rva": 98110744,
+      "length": 1364,
+      "sha256": "ef94fba812f2a830160cd9386b03a906d4b0a087254a402cef9b70575758edd5",
+      "executable": true
+    },
+    "abi_property_set": {
+      "rva": 84600372,
+      "length": 292,
+      "sha256": "20e281c17c5eb82910219c6eb7875bd019d2ac4584fa3d804619ea8964af2405",
+      "executable": true
+    },
+    "abi_parent_wrapper": {
+      "rva": 1330912,
+      "length": 368,
+      "sha256": "189c3200f7e41379d39bf212d8379021e9300bd5a06e90c5814d9c0be6269774",
+      "executable": true
+    },
+    "abi_parent": {
+      "rva": 84835380,
+      "length": 664,
+      "sha256": "31bed4ef9ae28b5337eef57ad31ebed7d57e4313385de759260d74bdd51491e9",
+      "executable": true
+    },
+    "abi_getter_dispatch": {
+      "rva": 84740308,
+      "length": 888,
+      "sha256": "28d9eeb1f2370c0bc50ac6eed8b3be3025fc5afc715bccde85f54a0b6573fd3e",
+      "executable": true
+    },
+    "abi_setter_dispatch": {
+      "rva": 84741616,
+      "length": 936,
+      "sha256": "74f4e9cea65e087c89ec58acbed165db011077828024366b4ccd748792c32c38",
+      "executable": true
+    },
+    "abi_output_reserve": {
+      "rva": 107276860,
+      "length": 148,
+      "sha256": "7039b3ecda430b5f0f7753ff7fb89c9ef8c306b075de7897680e0e1b4244f3c1",
+      "executable": true
+    },
+    "abi_output_evict": {
+      "rva": 944420,
+      "length": 88,
+      "sha256": "120538edca7df7972ff719c482521d3444b2751e5cde9263c19ca91d8744f038",
+      "executable": true
+    },
+    "abi_output_grow": {
+      "rva": 107275924,
+      "length": 100,
+      "sha256": "82833c6a682fe7058b79507739e903e46825bfd76f385ee77f6c84c3c14d9f37",
+      "executable": true
+    },
+    "empty_collapsed_set": {
+      "rva": 188612936,
+      "length": 32,
+      "sha256": "53e528a631982e64a27158050001f36482fb9265bad364739da5890d0f962826",
+      "executable": false
+    },
+    "data/empty_controls": {
+      "rva": 114553464,
+      "length": 8,
+      "sha256": "12a3ae445661ce5dee78d0650d33362dec29c4f82af05e7e57fb595bbbacf0ca",
+      "executable": false
+    },
+    "data/string_vtable": {
+      "rva": 188536280,
+      "length": 24,
+      "sha256": "fefc5f852298d138827e35a7cc3e3cce2fb8347b3cff80dbaee89b6fd41898ac",
+      "executable": false
+    }
+  },
+  "direct_dependencies": {
+    "editor_frame": [
+      "read_source",
+      "write_source"
+    ],
+    "read_source": [
+      "abi_rc_drop_body",
+      "abi_rc_release",
+      "abi_source_dispatch",
+      "abi_source_read",
+      "drop_result"
+    ],
+    "write_source": [
+      "abi_source_set"
+    ],
+    "read_tree": [
+      "abi_rc_drop_body",
+      "abi_rc_release",
+      "drop_result",
+      "tree_inner"
+    ],
+    "create_instance": [
+      "abi_create_inner",
+      "abi_parent",
+      "abi_parent_wrapper",
+      "abi_property_set",
+      "abi_rc_drop_body",
+      "abi_rc_release",
+      "drop_result",
+      "resolve_instance"
+    ],
+    "set_property": [
+      "abi_getter_dispatch",
+      "abi_rc_drop_body",
+      "abi_rc_release",
+      "abi_saved_value",
+      "abi_setter_dispatch",
+      "abi_value_drop",
+      "drop_property",
+      "drop_result",
+      "resolve_instance"
+    ],
+    "drop_property": [
+      "abi_value_drop"
+    ],
+    "resolve_instance": [
+      "abi_resolve_inner"
+    ],
+    "drop_resolved": [
+      "abi_rc_drop_body",
+      "abi_rc_release"
+    ],
+    "tree_inner": [
+      "abi_rc_drop_body",
+      "abi_rc_release",
+      "abi_tree_row",
+      "abi_tree_walk"
+    ],
+    "append_output": [
+      "abi_output_evict",
+      "abi_output_reserve"
+    ],
+    "output_frame": [
+      "append_output"
+    ],
+    "abi_value_drop": [
+      "abi_rc_drop_body",
+      "abi_rc_release"
+    ],
+    "abi_saved_value": [
+      "abi_resolve_inner"
+    ],
+    "abi_rc_drop_body": [
+      "abi_rc_release"
+    ],
+    "abi_source_set": [
+      "abi_rc_drop_body",
+      "abi_rc_release",
+      "abi_source_dispatch",
+      "abi_source_write",
+      "drop_result"
+    ],
+    "abi_source_dispatch": [
+      "abi_rc_drop_body",
+      "abi_rc_release"
+    ],
+    "abi_create_inner": [
+      "abi_construct",
+      "abi_rc_drop_body",
+      "abi_rc_release"
+    ],
+    "abi_construct": [
+      "abi_construct_context",
+      "abi_rc_drop_body",
+      "abi_rc_release"
+    ],
+    "abi_construct_context": [
+      "abi_construct_dispatch",
+      "abi_rc_drop_body",
+      "abi_rc_release"
+    ],
+    "abi_construct_dispatch": [
+      "abi_factory_dispatch",
+      "abi_rc_drop_body",
+      "abi_rc_release"
+    ],
+    "abi_factory_dispatch": [
+      "abi_rc_drop_body",
+      "abi_rc_release",
+      "abi_resolve_inner"
+    ],
+    "abi_parent_wrapper": [
+      "abi_rc_drop_body",
+      "abi_rc_release"
+    ],
+    "abi_parent": [
+      "abi_rc_drop_body",
+      "abi_rc_release"
+    ],
+    "abi_getter_dispatch": [
+      "abi_rc_drop_body",
+      "abi_rc_release",
+      "abi_source_dispatch"
+    ],
+    "abi_setter_dispatch": [
+      "abi_rc_drop_body",
+      "abi_rc_release",
+      "abi_source_dispatch",
+      "abi_source_write"
+    ],
+    "abi_output_reserve": [
+      "abi_output_grow"
+    ]
+  },
+  "classes": {
+    "StarterPack": 195918624,
+    "StarterPlayerScripts": 195918776,
+    "TextService": 195930048,
+    "DataStoreService": 195940840,
+    "BloomEffect": 195953896,
+    "DepthOfFieldEffect": 195967288,
+    "Camera": 195991496,
+    "BodyVelocity": 196004176,
+    "SunRaysEffect": 196016896,
+    "BlurEffect": 196029280,
+    "ColorCorrectionEffect": 196042672,
+    "BodyPosition": 196055688,
+    "UserGameSettings": 196092560,
+    "Script": 196121864,
+    "BaseScript": 196156112,
+    "LocalScript": 196169224,
+    "DataStorePages": 196270584,
+    "Fire": 196270736,
+    "Smoke": 196270888,
+    "Explosion": 196271040,
+    "Terrain": 196271192,
+    "BodyMover": 196271344,
+    "PostEffect": 196271496,
+    "CollectionService": 196271648,
+    "Player": 196271800,
+    "Players": 196271952,
+    "HumanoidDescription": 196272104,
+    "Weld": 196316592,
+    "GuiLabel": 196362952,
+    "Frame": 196363104,
+    "TweenService": 196373336,
+    "GuiService": 196384472,
+    "CanvasGroup": 196403712,
+    "StringValue": 196415680,
+    "JointInstance": 196426792,
+    "Tween": 196439392,
+    "SurfaceGui": 196457664,
+    "GuiBase2d": 196469264,
+    "ScreenGui": 196483208,
+    "ImageLabel": 196506664,
+    "BillboardGui": 196522584,
+    "UIScale": 196533632,
+    "ScrollingFrame": 196555952,
+    "UIListLayout": 196568736,
+    "GuiButton": 196588312,
+    "UIPadding": 196600368,
+    "TextButton": 196625896,
+    "TextLabel": 196650424,
+    "UIStroke": 196663672,
+    "UICorner": 196674720,
+    "ImageButton": 196699328,
+    "TextBox": 196726488,
+    "Folder": 196726640,
+    "Debris": 196737112,
+    "ClickDetector": 196748656,
+    "GuiObject": 196772448,
+    "ClipPlayer": 196788320,
+    "WorldRoot": 196823304,
+    "ValueBase": 196823456,
+    "Instance": 196823608,
+    "ServerStorage": 197017720,
+    "BindableEvent": 197027992,
+    "VectorForce": 197072120,
+    "RopeConstraint": 197085104,
+    "SpringConstraint": 197122400,
+    "BoolValue": 197161320,
+    "ObjectValue": 197162288,
+    "UIAspectRatioConstraint": 197174088,
+    "ProximityPromptService": 197185712,
+    "Mouse": 197216080,
+    "ParticleEmitter": 197247816,
+    "PlayerMouse": 197247968,
+    "Model": 197248120,
+    "Beam": 197248272,
+    "Trail": 197248424,
+    "RemoteEvent": 197248576,
+    "ProximityPrompt": 197248728,
+    "ReplicatedStorage": 197300736,
+    "StarterGui": 197300888,
+    "InputObject": 197330800,
+    "StarterPlayer": 197354800,
+    "SoundService": 197413560,
+    "Texture": 197428296,
+    "BodyAngularVelocity": 197440976,
+    "NumberValue": 197452944,
+    "ContentProvider": 197464192,
+    "Clip": 197488752,
+    "UISizeConstraint": 197511512,
+    "Tool": 197546048,
+    "Sound": 197561848,
+    "ConsumablePages": 197594752,
+    "Lighting": 197594904,
+    "Sky": 197595056,
+    "UserInputService": 197595208,
+    "DataModel": 197595360,
+    "PVInstance": 197595512,
+    "DataStoreKeyInfo": 197595664,
+    "Workspace": 197595816,
+    "FaceInstance": 197595968,
+    "SpotLight": 197757368,
+    "GetTextBoundsParams": 197769760,
+    "SpawnLocation": 197799976,
+    "PointLight": 197813368,
+    "ModuleScript": 197863536,
+    "MeshPart": 197893088,
+    "BallSocketConstraint": 197907080,
+    "HingeConstraint": 197922080,
+    "Backpack": 197932112,
+    "WeldConstraint": 197944184,
+    "IntValue": 197956152,
+    "PlayerGui": 197956304,
+    "UIGradient": 197969032,
+    "Part": 197997576,
+    "Seat": 198061192,
+    "TextFilterResult": 198121496,
+    "Atmosphere": 198121648,
+    "ServerScriptService": 198121800,
+    "DataStore": 198121952,
+    "BasePart": 198122104,
+    "OrderedDataStore": 198122256,
+    "Attachment": 198122408,
+    "Light": 198122560,
+    "Humanoid": 198122712,
+    "TextChatService": 198164168,
+    "RemoteFunction": 198175160,
+    "RunService": 198196992,
+    "BindableFunction": 198207504,
+    "BadgeService": 198231512,
+    "MarketplaceService": 198231664,
+    "StarterCharacterScripts": 198251984,
+    "Decal": 198265512,
+    "Torque": 198313048,
+    "Accessory": 198337632,
+    "UITextSizeConstraint": 198358896,
+    "UIGridLayout": 198372816,
+    "Sparkles": 198424848,
+    "SurfaceAppearance": 198425000,
+    "Pants": 198425152,
+    "BodyColors": 198425304,
+    "Shirt": 198425456,
+    "Highlight": 198425608,
+    "ForceField": 198425760,
+    "LuaSourceContainer": 198425912
+  },
+  "blocks": {
+    "abi_value_clone": {
+      "owner": "abi_saved_value",
+      "rva": 1495736
+    },
+    "abi_class_lookup": {
+      "owner": "abi_create_inner",
+      "rva": 98112636
+    },
+    "abi_tree_name": {
+      "owner": "abi_tree_row",
+      "rva": 2793768
+    }
+  },
+  "contract_sha256": "7a38596682a612c9ee1e04917c093b51e02e9c3c018118f8efe3c81e6ee16fd7"
+}

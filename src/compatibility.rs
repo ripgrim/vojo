@@ -1,5 +1,7 @@
 //! Discover and verify the bridge ABI before attaching to a user project.
 //! Only a completed disposable proof for the current verifier can authorize it.
+mod arm64;
+mod arm64_profile;
 mod boundary;
 pub(crate) mod cache;
 mod candidates;
@@ -7,6 +9,7 @@ mod family;
 mod graph;
 mod imports;
 mod instructions;
+mod macho;
 #[cfg(windows)]
 mod owned;
 #[cfg(not(windows))]
@@ -43,12 +46,12 @@ struct Target {
     pattern: String,
     relocations: Vec<Relocation>,
 }
-#[derive(Clone, Deserialize, Serialize)]
+#[derive(Clone, PartialEq, Deserialize, Serialize)]
 pub struct Relocation {
     offset: usize,
     target_rva: u64,
 }
-#[derive(Clone, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
 pub struct Binding {
     pub rva: u32,
     pub pattern: Vec<u8>,
@@ -74,7 +77,7 @@ impl Verified {
 
 #[derive(Clone)]
 struct Section {
-    name: [u8; 8],
+    name: Vec<u8>,
     rva: u32,
     size: u32,
     raw: u32,
@@ -87,8 +90,62 @@ impl Section {
             .unwrap_or("")
             .trim_end_matches('\0')
     }
+    fn executable(&self) -> bool {
+        self.flags & 0x20000000 != 0
+    }
+    fn readable(&self) -> bool {
+        self.flags & 0x40000000 != 0
+    }
     fn end(&self) -> u32 {
         self.rva + self.size
+    }
+}
+/// Addresses are relative to the image base, never offsets into a fat file.
+trait Image<'a> {
+    fn bytes(&self) -> &'a [u8];
+    fn sections(&self) -> &[Section];
+    fn ranges(&self) -> Result<BTreeMap<u32, u32>>;
+    fn rva_bytes(&self, rva: u32, len: usize) -> Result<&'a [u8]> {
+        let section = self
+            .sections()
+            .iter()
+            .find(|s| {
+                rva >= s.rva
+                    && (u64::from(rva).saturating_add(len as u64))
+                        <= s.rva as u64 + s.size.min(s.raw_size) as u64
+            })
+            .context("RVA is not file-backed")?;
+        slice(
+            self.bytes(),
+            (section.raw + (rva - section.rva)) as usize,
+            len,
+        )
+    }
+
+    fn string_rvas(&self, needle: &[u8]) -> Result<Vec<u32>> {
+        ensure!(!needle.is_empty(), "Empty string lookup");
+        let mut hits = Vec::new();
+        for section in self.sections().iter().filter(|s| {
+            s.readable() && matches!(s.name(), ".rdata" | ".data" | "__cstring" | "__const")
+        }) {
+            let data = self.rva_bytes(section.rva, section.raw_size.min(section.size) as usize)?;
+            for offset in memchr::memmem::find_iter(data, needle) {
+                ensure!(hits.len() < 65536, "Too many string matches");
+                hits.push(section.rva + offset as u32);
+            }
+        }
+        Ok(hits)
+    }
+}
+impl<'a> Image<'a> for Pe<'a> {
+    fn bytes(&self) -> &'a [u8] {
+        self.bytes
+    }
+    fn sections(&self) -> &[Section] {
+        &self.sections
+    }
+    fn ranges(&self) -> Result<BTreeMap<u32, u32>> {
+        candidates::pe_ranges(self)
     }
 }
 struct Pe<'a> {
@@ -104,8 +161,8 @@ struct Pe<'a> {
 }
 fn slice(bytes: &[u8], at: usize, len: usize) -> Result<&[u8]> {
     bytes
-        .get(at..at.checked_add(len).context("PE range overflow")?)
-        .context("Truncated PE range")
+        .get(at..at.checked_add(len).context("Image range overflow")?)
+        .context("Truncated image range")
 }
 fn u16_at(bytes: &[u8], at: usize) -> Result<u16> {
     Ok(u16::from_le_bytes(slice(bytes, at, 2)?.try_into()?))
@@ -152,7 +209,7 @@ impl<'a> Pe<'a> {
         for i in 0..count {
             let at = opt + opt_size + i * 40;
             let s = Section {
-                name: slice(bytes, at, 8)?.try_into()?,
+                name: slice(bytes, at, 8)?.to_vec(),
                 size: u32_at(bytes, at + 8)?,
                 rva: u32_at(bytes, at + 12)?,
                 raw_size: u32_at(bytes, at + 16)?,
@@ -260,21 +317,6 @@ impl<'a> Pe<'a> {
         }
         Ok(result)
     }
-    fn rva_bytes(&self, rva: u32, len: usize) -> Result<&'a [u8]> {
-        let section = self
-            .sections
-            .iter()
-            .find(|s| {
-                rva >= s.rva
-                    && (rva as u64 + len as u64) <= s.rva as u64 + s.size.min(s.raw_size) as u64
-            })
-            .context("RVA is not file-backed")?;
-        slice(
-            self.bytes,
-            (section.raw + (rva - section.rva)) as usize,
-            len,
-        )
-    }
     #[cfg(test)]
     fn contract(&self) -> Result<String> {
         let mut h = Sha256::new();
@@ -305,7 +347,7 @@ impl<'a> Pe<'a> {
             if s.name() == ".rsrc" {
                 continue;
             }
-            h.update(s.name);
+            h.update(&s.name);
             h.update(s.rva.to_le_bytes());
             h.update(s.size.to_le_bytes());
             h.update(s.flags.to_le_bytes());
@@ -483,7 +525,16 @@ pub(crate) fn read_image(path: &Path) -> Result<Vec<u8>> {
 }
 pub fn verify(path: &Path) -> Result<Verified> {
     let bytes = read_image(path)?;
-    cache::load(&crate::native::hash(bytes))
+    let artifact = cache::load(&crate::native::hash(&bytes))?;
+    #[cfg(target_os = "macos")]
+    {
+        let reference = macho::preflight(&bytes)?;
+        ensure!(
+            artifact.bindings == reference.bindings && artifact.locators == reference.locators,
+            "Cached bindings differ from the verified arm64 executable"
+        );
+    }
+    Ok(artifact)
 }
 
 #[cfg(test)]

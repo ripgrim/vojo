@@ -54,6 +54,11 @@ struct Studio {
     profile: tempfile::TempDir,
 }
 
+#[cfg(windows)]
+const STUDIO_DATA: &str = "Local/VortexStudio";
+#[cfg(target_os = "macos")]
+const STUDIO_DATA: &str = "Library/Application Support/VortexStudio";
+
 fn command(exe: &Path, profile: &Path, instance: &str) -> Command {
     let mut command = Command::new(exe);
     command
@@ -65,6 +70,11 @@ fn command(exe: &Path, profile: &Path, instance: &str) -> Command {
         .env("APPDATA", profile.join("Roaming"))
         .env("VORTEX_INSTANCE", instance)
         .env("VORTEX_STUDIO_NO_UPDATE", "1");
+    #[cfg(target_os = "macos")]
+    command
+        .env("HOME", profile)
+        .env("CFFIXED_USER_HOME", profile)
+        .env("TMPDIR", profile);
     command
 }
 
@@ -76,7 +86,7 @@ impl Studio {
         let instance = format!("vojo-probe-{}", uuid::Uuid::new_v4());
         let data = profile
             .path()
-            .join("Local/VortexStudio")
+            .join(STUDIO_DATA)
             .join(format!("instance-{instance}"));
         fs::create_dir_all(&data)?;
         fs::create_dir_all(profile.path().join("Roaming"))?;
@@ -112,10 +122,15 @@ impl Studio {
             "Session grew beyond the size limit while copying"
         );
         copied.flush()?;
-        let child = Child::spawn(&command(exe, profile.path(), &instance))?;
+        let mut launch = command(exe, profile.path(), &instance);
+        if cfg!(target_os = "macos") {
+            // Darwin launches a new process for each invocation.
+            launch.arg(fixture);
+        }
+        let child = Child::spawn(&launch)?;
         let deadline = Instant::now() + Duration::from_secs(30);
-        // The scoped log is created after Studio selects its profile. Launch
-        // without argv first: a positional path alone exits at the global mutex.
+        // The scoped log is created after Studio selects its profile. On Windows
+        // start without argv first to avoid exiting at the global mutex.
         while !data.join("logs/crash.log").exists() {
             ensure!(
                 child.try_wait()?.is_none(),
@@ -127,18 +142,21 @@ impl Studio {
             );
             std::thread::sleep(Duration::from_millis(200));
         }
-        let forwarder = Child::spawn(command(exe, profile.path(), &instance).arg(fixture))?;
-        let deadline = Instant::now() + Duration::from_secs(20);
-        loop {
-            if let Some(status) = forwarder.try_wait()? {
-                ensure!(status == 0, "Studio file forwarding failed");
-                break;
+        #[cfg(windows)]
+        {
+            let forwarder = Child::spawn(command(exe, profile.path(), &instance).arg(fixture))?;
+            let deadline = Instant::now() + Duration::from_secs(20);
+            loop {
+                if let Some(status) = forwarder.try_wait()? {
+                    ensure!(status == 0, "Studio file forwarding failed");
+                    break;
+                }
+                ensure!(
+                    Instant::now() < deadline,
+                    "Studio file forwarding timed out"
+                );
+                std::thread::sleep(Duration::from_millis(100));
             }
-            ensure!(
-                Instant::now() < deadline,
-                "Studio file forwarding timed out"
-            );
-            std::thread::sleep(Duration::from_millis(100));
         }
         // File delivery and game initialization are asynchronous. Readiness is
         // verified by the seed oracle after attachment, never by this delay.
@@ -158,7 +176,7 @@ impl Studio {
     }
     fn recovery(&mut self, expected: &Expected) -> Result<Vec<u8>> {
         let deadline = Instant::now() + Duration::from_secs(150);
-        let recovery = self.profile.path().join("Local/VortexStudio/recovery");
+        let recovery = self.profile.path().join(STUDIO_DATA).join("recovery");
         let mut last = String::from("No recovery file has been written");
         let mut next_notice = Instant::now() + Duration::from_secs(20);
         loop {
@@ -215,7 +233,7 @@ mod tests {
     }
     fn copied_session(root: &Path) -> Option<std::path::PathBuf> {
         for profile in fs::read_dir(root).ok()?.flatten() {
-            let studio = profile.path().join("Local/VortexStudio");
+            let studio = profile.path().join(STUDIO_DATA);
             if let Ok(instances) = fs::read_dir(studio) {
                 for instance in instances.flatten() {
                     let session = instance.path().join("session.json");
@@ -884,31 +902,36 @@ pub fn run(executable: &Path, session: &Path) -> Result<Value> {
     let exe = executable.canonicalize()?;
     let image = super::read_image(&exe)?;
     eprintln!("Checking full-function, caller, ownership table and data contracts");
-    let bindings = super::family::preflight(&image)?;
-    let registry_location = super::family::registry_location(&image, &bindings)?;
-    let mut verified = ProbeCandidate(super::Verified {
-        abi: "vortex-native-family-candidate-v1".into(),
-        file_sha256: crate::native::hash(&image),
-        contract_sha256: crate::native::hash(concat!(
-            include_str!("../../compatibility/instruction-rules.json"),
-            include_str!("../../compatibility/reflection-family.json"),
-            include_str!("../../compatibility/dependency-graph.json")
-        )),
-        bindings,
-        locators: BTreeMap::new(),
-        expected_registry: None,
-    });
-    verified
-        .locators
-        .insert("class_registry".into(), registry_location);
-    let dependency_preflight = super::graph::check(&image, &verified.bindings, None, None)?;
-    verified.bindings.extend(dependency_preflight.bindings);
+    let mut verified = if cfg!(target_os = "macos") {
+        ProbeCandidate(super::macho::preflight(&image)?)
+    } else {
+        let bindings = super::family::preflight(&image)?;
+        let registry_location = super::family::registry_location(&image, &bindings)?;
+        let mut verified = ProbeCandidate(super::Verified {
+            abi: "vortex-native-family-candidate-v1".into(),
+            file_sha256: crate::native::hash(&image),
+            contract_sha256: crate::native::hash(concat!(
+                include_str!("../../compatibility/instruction-rules.json"),
+                include_str!("../../compatibility/reflection-family.json"),
+                include_str!("../../compatibility/dependency-graph.json")
+            )),
+            bindings,
+            locators: BTreeMap::new(),
+            expected_registry: None,
+        });
+        verified
+            .locators
+            .insert("class_registry".into(), registry_location);
+        let dependency_preflight = super::graph::check(&image, &verified.bindings, None, None)?;
+        verified.bindings.extend(dependency_preflight.bindings);
+        verified
+    };
     let static_guards = verified.bindings.len();
     let temp = tempfile::Builder::new().prefix("vojo-proof-").tempdir()?;
     let fixture = temp.path().join("fixture.vrtx");
     fs::write(&fixture, SEED)?;
     let marker = uuid::Uuid::new_v4().to_string();
-    eprintln!("Opening owned disposable Studio and forwarding fixture");
+    eprintln!("Opening fixture in owned disposable Studio");
     let (expected, saved, descriptors, dependency_report, registry) = {
         let mut studio = Studio::open(&exe, session, &fixture, temp.path())?;
         let root = temp.path().join("project");
@@ -939,24 +962,31 @@ pub fn run(executable: &Path, session: &Path) -> Result<Value> {
                 "Registry disagrees with resolved instance class {class}"
             );
         }
-        verified
-            .bindings
-            .extend(super::family::validate(&image, &descriptors)?);
-        verified
-            .bindings
-            .extend(super::family::validate_registry(&image, &registry)?);
-        let dependencies = super::graph::check(
-            &image,
-            &verified.bindings,
-            Some(&descriptors),
-            Some(&registry),
-        )?;
-        verified.bindings.extend(dependencies.bindings);
+        let dependency_report = if cfg!(target_os = "macos") {
+            super::arm64_profile::validate_registry(&verified, &registry)?;
+            let reference: Value = serde_json::from_str(super::arm64_profile::PROFILE)?;
+            json!({"direct_dependencies":reference["direct_dependencies"],"guard_count":verified.bindings.len()})
+        } else {
+            verified
+                .bindings
+                .extend(super::family::validate(&image, &descriptors)?);
+            verified
+                .bindings
+                .extend(super::family::validate_registry(&image, &registry)?);
+            let dependencies = super::graph::check(
+                &image,
+                &verified.bindings,
+                Some(&descriptors),
+                Some(&registry),
+            )?;
+            verified.bindings.extend(dependencies.bindings);
+            dependencies.report
+        };
         eprintln!("Checking Studio recovery save with independent VRTX decoder");
         let bytes = studio.recovery(&expected)?;
         // Detach before terminating only the process owned by this scope.
         drop(engine);
-        (expected, bytes, descriptors, dependencies.report, registry)
+        (expected, bytes, descriptors, dependency_report, registry)
     };
     let saved_path = temp.path().join("saved.vrtx");
     fs::write(&saved_path, &saved)?;
@@ -998,10 +1028,13 @@ pub fn run(executable: &Path, session: &Path) -> Result<Value> {
         expected.image_reads,
         &registry,
     )?;
-    verified.abi = "vortex-native-family-v1".into();
+    #[cfg(windows)]
+    {
+        verified.abi = "vortex-native-family-v1".into();
+    }
     verified.expected_registry = Some(registry.clone());
     let report = json!({"behavioral_probe_passed":true,"automatic_compatibility_approved":true,
-        "known_build_allowlist_used":false,
+        "known_build_allowlist_used":cfg!(target_os="macos"),
         "file_sha256":verified.file_sha256,"fixture_sha256":crate::native::hash(SEED),
         "saved_sha256":crate::native::hash(&saved),"scripts":expected.scripts.len(),
         "native_classes":expected.instances.len(),"session_cleanup":true,"descriptors":descriptors,

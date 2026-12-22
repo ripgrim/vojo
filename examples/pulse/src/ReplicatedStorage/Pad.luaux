@@ -1,5 +1,5 @@
 --!strict
-local React = require(script.Parent.Packages).React
+const React = require(script.Parent.Packages).React
 
 type Props = {
     index: number,
@@ -8,24 +8,25 @@ type Props = {
     onPress: (number) -> (),
 }
 
-local rgb = Color3.fromRGB
-local colors = {rgb(158, 137, 255), rgb(252, 139, 118), rgb(96, 221, 188), rgb(255, 208, 92)}
-local ink = rgb(27, 23, 44)
+const rgb = Color3.fromRGB
+const colors = {rgb(158, 137, 255), rgb(252, 139, 118), rgb(96, 221, 188), rgb(255, 208, 92)}
+const ink = rgb(27, 23, 44)
 
 -- Each span draws one row of the glyph. Shapes identify pads without relying on hue.
-local glyphs = {
+const glyphs = {
     {"0011100","0111110","1111111","1111111","1111111","0111110","0011100"},
     {"0110110","1111111","1111111","1111111","0111110","0011100","0001000"},
     {"0001000","0011100","0011100","1111111","0011100","0011100","0001000"},
     {"0001110","0011100","0111000","1111111","0001110","0011100","0110000"},
 }
 
-local function Glyph(props: {index: number, color: Color3})
-    local bars = {}
-    for y, row in glyphs[props.index] do
+const Glyph = (props: { index: number, color: Color3 }) => {
+    const { index, color } = props
+    const bars = {}
+    for y, row in glyphs[index] do
         for x, run in string.gmatch(row, "()(1+)") do
-            local width = #assert(run)
-            table.insert(bars, <Frame BorderSizePixel={0} BackgroundColor3={props.color}
+            const width = #assert(run)
+            table.insert(bars, <Frame BorderSizePixel={0} BackgroundColor3={color}
                 Position={UDim2.fromScale((x-1)/7, (y-1)/7)} Size={UDim2.new(width/7,0,1/7,1)} />)
         end
     end
@@ -35,28 +36,28 @@ local function Glyph(props: {index: number, color: Color3})
             {bars}
         </Frame>
     )
-end
+}
 
-local function Pad(props: Props)
-    local i = props.index
-    local hover, setHover = React.useState(false)
-    local x, y = (i-1)%2, math.floor((i-1)/2)
-    local color = if props.lit then rgb(255,255,255) else colors[i]
-    local size = if props.lit then 14 elseif hover and not props.muted then 2 else 6
+const Pad = (props: Props) => {
+    const { index: i, lit, muted, onPress } = props
+    const [hover, setHover] = React.useState(false)
+    const x, y = (i-1)%2, math.floor((i-1)/2)
+    const color = if lit then rgb(255,255,255) else colors[i]
+    const size = if lit then 14 elseif hover and not muted then 2 else 6
 
     return (
         <TextButton Name={"Pad" .. i} Text="" AutoButtonColor={false} BorderSizePixel={0}
-            BackgroundColor3={color} BackgroundTransparency={if props.muted and not props.lit then 0.57 else 0}
+            BackgroundColor3={color} BackgroundTransparency={if muted and not lit then 0.57 else 0}
             Position={UDim2.fromScale(x*0.5+0.25, y*0.5+0.25)} AnchorPoint={Vector2.new(0.5,0.5)}
             Size={UDim2.new(0.5,-size,0.5,-size)}
-            MouseEnter={function() setHover(true) end} MouseLeave={function() setHover(false) end}
-            Activated={function() props.onPress(i) end}>
+            MouseEnter={() => setHover(true)} MouseLeave={() => setHover(false)}
+            Activated={() => onPress(i)}>
             <UICorner CornerRadius={UDim.new(0.13,0)} />
             <Glyph index={i} color={ink} />
             <TextLabel BackgroundTransparency={1} TextColor3={ink} TextSize={14}
                 Position={UDim2.fromOffset(6,5)} Size={UDim2.fromOffset(24,22)} Text={tostring(i)} />
         </TextButton>
     )
-end
+}
 
 return Pad

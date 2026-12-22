@@ -26,24 +26,27 @@ Run `npm run editor` with VS Code (`code.cmd`), Git, Rustup, and the Rust toolch
 
 ## Write components
 
-Edit `src/ReplicatedStorage/App.luaux` and `Pad.luaux`. A sibling component can import React through `script.Parent.Packages`. Save this as `src/ReplicatedStorage/Counter.luaux`, import it in App with `local Counter = require(script.Parent.Counter)` and insert `<Counter initial={0} />` in the tree.
+Edit `src/ReplicatedStorage/App.luaux` and `Pad.luaux`. A sibling component can import React through `script.Parent.Packages`. Save this as `src/ReplicatedStorage/Counter.luaux`, import it in App with `const Counter = require(script.Parent.Counter)` and insert `<Counter initial={0} />` in the tree.
 
 ```luau
 --!strict
-local React = require(script.Parent.Packages).React
+const React = require(script.Parent.Packages).React
 
-local function Counter(props: {initial: number})
-    local count, setCount = React.useState(props.initial)
+const Counter = (props: {initial: number}) => {
+    const { initial } = props
+    const [count, setCount] = React.useState(initial)
     return (
         <TextButton Size={UDim2.fromOffset(160, 48)}
-            Activated={function() setCount(count + 1) end}>
+            Activated={() => setCount(previous => previous + 1)}>
             Clicks {count}
         </TextButton>
     )
-end
+}
 
 return Counter
 ```
+
+Use [const and let](../../kiln/USAGE.md#declarations) for fixed and mutable bindings. Use [Kiln arrows](../../kiln/USAGE.md#arrow-functions) for callbacks and components. A brace body like `() => { active = false }` runs statements.
 
 LuauX compiles typed Luau with JSX markup into ordinary Luau before Studio runs it. Raw TypeScript, browser DOM elements, CSS and in-Studio JSX editing are outside this workflow. The bundled type definitions include Roblox APIs that Vortex may lack. Use Vortex-supported properties. The App shows how to spread a Vortex-specific Font property.
 

@@ -1,14 +1,13 @@
 --!strict
-local storage = game:GetService("ReplicatedStorage")
-local packages = require(storage:WaitForChild("Packages"))
-local React, ReactRoblox = packages.React, packages.ReactRoblox
-local App = require(storage:WaitForChild("App"))
+const storage = game:GetService("ReplicatedStorage")
+const { React, ReactRoblox } = require(storage:WaitForChild("Packages"))
+const App = require(storage:WaitForChild("App"))
 
 -- Give React its own root. Mounting on PlayerGui would clear unrelated HUDs.
-local screen = Instance.new("ScreenGui")
+const screen = Instance.new("ScreenGui")
 screen.Name = "Pulse"
 screen.ResetOnSpawn = false
 screen.Parent = game:GetService("Players").LocalPlayer:WaitForChild("PlayerGui")
 
-local root = ReactRoblox.createRoot(screen)
+const root = ReactRoblox.createRoot(screen)
 root:render(<App />)

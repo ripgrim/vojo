@@ -2,6 +2,10 @@
 
 Kiln compiles a script-only Vortex project. Vojo starts the sibling executable when the selected root contains `kiln.toml`. Plain Vojo projects have no compiler dependency.
 
+Install the [Vojo release](https://github.com/ripgrim/vojo/releases/latest) for your platform. Starting with 0.9.0, `vojo install` and `vojo update` include Kiln. When upgrading from 0.8.0 or earlier, run `vojo update` twice this one time. The first run replaces the old updater and the second installs Kiln. Verify that `vojo --version` and `kiln --version` match.
+
+## Building from source
+
 Use Rustup and a native build toolchain on Windows x64 or macOS arm64. Run `./scripts/setup-native.ps1` in PowerShell on Windows with 7-Zip installed, or `./scripts/setup-native.sh` on macOS. From the repository root, build both executables side by side in `target/release`.
 
 ```powershell
@@ -9,7 +13,9 @@ cargo build --locked --release
 cargo build --manifest-path kiln/Cargo.toml --locked --release --target-dir target
 ```
 
-Kiln is built separately from the standard Vojo release archives. Use the two binaries from this checkout together. See [Pulse](../examples/pulse/DEVELOPMENT.md) for a complete React Lua project.
+## Usage
+
+See [Pulse](../examples/pulse/DEVELOPMENT.md) for a complete React Lua project.
 
 A minimal project has `name = "Demo"` in `kiln.toml` and a file like `src/ReplicatedStorage/Config.luau`. With the binaries on PATH, run these commands in the project.
 

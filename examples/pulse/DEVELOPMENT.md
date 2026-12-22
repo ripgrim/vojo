@@ -4,10 +4,9 @@ Pulse is a React Lua example built with Kiln. Watch the pads light up, then repe
 
 ## Edit on Windows
 
-Build [Vojo and Kiln](../../kiln/USAGE.md) first and install Node.js 24.2 or newer. From the repository root in PowerShell, run the following commands.
+Install [Vojo and Kiln](../../kiln/USAGE.md) first and install Node.js 24.2 or newer. From the repository root in PowerShell, run the following commands.
 
 ```powershell
-$env:Path = "$(Resolve-Path target\release);$env:Path"
 Set-Location examples\pulse
 npm ci --ignore-scripts
 kiln

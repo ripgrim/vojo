@@ -1,5 +1,5 @@
 use anyhow::{Context, Result, ensure};
-use std::path::Path;
+use std::{fs, path::Path};
 #[cfg(windows)]
 use windows_sys::Win32::{Foundation::*, System::Registry::*, UI::WindowsAndMessaging::*};
 
@@ -97,9 +97,15 @@ fn home() -> Result<std::path::PathBuf> {
     ))
 }
 
-pub(crate) fn release_files(from: &Path) -> Result<Vec<std::path::PathBuf>> {
+#[cfg(windows)]
+const KILN: &str = "kiln.exe";
+#[cfg(unix)]
+const KILN: &str = "kiln";
+
+fn release_files(from: &Path) -> Result<Vec<std::path::PathBuf>> {
     let files = [
         EXE,
+        KILN,
         "LICENSE",
         "THIRD-PARTY-NOTICES",
         NATIVE_BUILD,
@@ -124,44 +130,159 @@ pub(crate) fn release_files(from: &Path) -> Result<Vec<std::path::PathBuf>> {
     }
     Ok(result)
 }
-fn copy_release(from: &Path, to: &Path) -> Result<()> {
-    let files = release_files(from)?;
-    std::fs::create_dir_all(to.join("licenses"))?;
-    for file in files {
-        let source = from.join(&file);
-        let destination = to.join(file);
-        if destination.is_file() && std::fs::read(&source)? == std::fs::read(&destination)? {
-            continue;
+
+fn replace(source: &Path, target: &Path) -> Result<()> {
+    let parent = target.parent().context("Missing installation directory")?;
+    let stage = tempfile::Builder::new()
+        .prefix(".vojo-update-")
+        .tempdir_in(parent)?;
+    let staged = stage.path().join("new");
+    fs::copy(source, &staged)?;
+    ensure!(
+        fs::read(source)? == fs::read(&staged)?,
+        "Staged file hash differs"
+    );
+    // rename(2) replaces the target atomically and a running vojo keeps its
+    // inode, so Unix never leaves the installed path empty.
+    #[cfg(unix)]
+    {
+        fs::rename(&staged, target)?;
+        Ok(())
+    }
+    #[cfg(windows)]
+    replace_with_backup(&staged, target)
+}
+
+#[cfg(windows)]
+fn replace_with_backup(staged: &Path, target: &Path) -> Result<()> {
+    let parent = target.parent().context("Missing installation directory")?;
+    let backup = parent.join(format!(".vojo-old-{}", uuid::Uuid::new_v4()));
+    let existed = target.exists();
+    if existed {
+        fs::rename(target, &backup)
+            .context("Cannot move installed file; close Vojo clients and retry")?;
+    }
+    if let Err(error) = fs::rename(staged, target) {
+        if existed {
+            fs::rename(&backup, target).context("Update failed and backup restoration failed")?;
         }
-        // Unix: never rewrite a file in place. A running vojo keeps its old
-        // inode, and macOS kills processes whose signed pages change.
-        #[cfg(unix)]
-        {
-            let parent = destination.parent().context("Missing destination folder")?;
-            let staged = tempfile::Builder::new()
-                .prefix(".vojo-install-")
-                .tempfile_in(parent)?;
-            std::fs::copy(&source, staged.path())?;
-            staged
-                .persist(&destination)
-                .with_context(|| format!("Cannot install {}", destination.display()))?;
-            continue;
+        return Err(error.into());
+    }
+    if existed && fs::remove_file(&backup).is_err() {
+        // Windows retains a running executable until all its users exit.
+        use std::os::windows::ffi::OsStrExt;
+        let path: Vec<_> = backup.as_os_str().encode_wide().chain(Some(0)).collect();
+        unsafe {
+            windows_sys::Win32::Storage::FileSystem::MoveFileExW(
+                path.as_ptr(),
+                std::ptr::null(),
+                windows_sys::Win32::Storage::FileSystem::MOVEFILE_DELAY_UNTIL_REBOOT,
+            );
         }
-        #[cfg(windows)]
-        std::fs::copy(source, &destination).with_context(|| {
-            format!(
-                "Cannot update {}. Stop Vojo and close connected MCP clients before updating",
-                destination.display()
-            )
-        })?;
     }
     Ok(())
 }
 
-/// macOS: copy the release to ~/.local/share/vojo and link ~/.local/bin/vojo
-/// to it. Nothing outside the user's home changes and no shell profile is
-/// edited; the user is told how to add ~/.local/bin to PATH if needed.
-#[cfg(not(windows))]
+fn needs_copy(source: &Path, dest: &Path) -> Result<bool> {
+    ensure!(!dest.is_dir(), "Expected a file at {}", dest.display());
+    if !dest.is_file() {
+        return Ok(true);
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        if fs::metadata(source)?.permissions().mode() & 0o111
+            != fs::metadata(dest)?.permissions().mode() & 0o111
+        {
+            return Ok(true);
+        }
+    }
+    Ok(fs::read(source)? != fs::read(dest)?)
+}
+
+// Both install and update validate the complete bundle before touching either tool.
+pub(crate) fn copy_release(from: &Path, to: &Path) -> Result<bool> {
+    let files = release_files(from)?;
+    for tool in [KILN, EXE] {
+        ensure!(fs::metadata(from.join(tool))?.len() > 0, "Empty {tool}");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            ensure!(
+                fs::metadata(from.join(tool))?.permissions().mode() & 0o100 != 0,
+                "{tool} is not executable"
+            );
+        }
+    }
+    let kiln = to.join(KILN);
+    let vojo = to.join(EXE);
+    let update_kiln = needs_copy(&from.join(KILN), &kiln)?;
+    let update_vojo = needs_copy(&from.join(EXE), &vojo)?;
+    fs::create_dir_all(to.join("licenses"))?;
+    for file in files {
+        if file == Path::new(EXE) || file == Path::new(KILN) {
+            continue;
+        }
+        let source = from.join(&file);
+        let dest = to.join(&file);
+        if needs_copy(&source, &dest)? {
+            replace(&source, &dest)?;
+        }
+    }
+    // Swap Vojo last. Keep a rollback copy only when changing both executables.
+    let backup = if update_kiln && update_vojo && kiln.is_file() {
+        let backup = tempfile::tempdir_in(to)?;
+        fs::copy(&kiln, backup.path().join(KILN))?;
+        Some(backup)
+    } else {
+        None
+    };
+    if update_kiln {
+        replace(&from.join(KILN), &kiln).context("Cannot install Kiln")?;
+    }
+    if update_vojo && let Err(error) = replace(&from.join(EXE), &vojo) {
+        if let Some(backup) = backup {
+            let previous = backup.path().join(KILN);
+            if let Err(restore) = replace(&previous, &kiln) {
+                let _ = backup.keep();
+                return Err(error.context(format!(
+                    "Kiln rollback failed ({restore}). Previous compiler saved at {}",
+                    previous.display()
+                )));
+            }
+        } else if update_kiln {
+            fs::remove_file(kiln).context("Cannot roll back new Kiln installation")?;
+        }
+        return Err(error.context("Cannot install Vojo"));
+    }
+    Ok(update_vojo || update_kiln)
+}
+
+#[cfg(unix)]
+pub(crate) fn link_tools(directory: &Path) -> Result<()> {
+    let bin = home()?.join(".local/bin");
+    fs::create_dir_all(&bin)?;
+    for tool in [EXE, KILN] {
+        let link = bin.join(tool);
+        let target = directory.join(tool);
+        match fs::symlink_metadata(&link) {
+            Ok(meta) if meta.file_type().is_symlink() && fs::read_link(&link)? == target => {}
+            Ok(_) if tool == KILN => eprintln!(
+                "{} already exists. Leaving it unchanged. Vojo will use {}.",
+                link.display(),
+                target.display()
+            ),
+            Ok(_) => anyhow::bail!("{} already exists and is not Vojo's link", link.display()),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                std::os::unix::fs::symlink(&target, &link)?;
+            }
+            Err(e) => return Err(e.into()),
+        }
+    }
+    Ok(())
+}
+
+#[cfg(unix)]
 pub fn install() -> Result<()> {
     let exe = std::env::current_exe()?;
     let directory = install_dir()?;
@@ -169,36 +290,9 @@ pub fn install() -> Result<()> {
         exe.parent().context("Executable has no directory")?,
         &directory,
     )?;
+    link_tools(&directory)?;
     let bin = home()?.join(".local/bin");
-    std::fs::create_dir_all(&bin)?;
-    let link = bin.join("vojo");
-    let target = directory.join(EXE);
-    match std::fs::symlink_metadata(&link) {
-        Ok(meta) if meta.file_type().is_symlink() => {
-            if std::fs::read_link(&link)? != target {
-                ensure!(
-                    std::fs::read_link(&link)?.starts_with(&directory),
-                    "{} links elsewhere; remove it and run install again",
-                    link.display()
-                );
-                std::fs::remove_file(&link)?;
-                std::os::unix::fs::symlink(&target, &link)?;
-            }
-        }
-        Ok(_) => anyhow::bail!(
-            "{} already exists and is not Vojo's link; remove it and run install again",
-            link.display()
-        ),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-            std::os::unix::fs::symlink(&target, &link)?;
-        }
-        Err(e) => return Err(e.into()),
-    }
-    println!(
-        "Installed to {}\nLinked {}",
-        directory.display(),
-        link.display()
-    );
+    println!("Installed Vojo and Kiln to {}", directory.display());
     let on_path =
         std::env::var_os("PATH").is_some_and(|path| std::env::split_paths(&path).any(|p| p == bin));
     if on_path {
@@ -255,7 +349,7 @@ pub fn install() -> Result<()> {
         }
     }
     println!(
-        "Installed to {}\nOpen a new terminal and run: vojo",
+        "Installed Vojo and Kiln to {}\nOpen a new terminal and run: vojo",
         directory.display()
     );
     Ok(())
@@ -283,5 +377,72 @@ mod tests {
         let target = source.path().join("installed");
         assert!(copy_release(source.path(), &target).is_err());
         assert!(!target.exists());
+    }
+    #[test]
+    fn both_tools_install_update_and_repair_independently() {
+        let source = tempfile::tempdir().unwrap();
+        let stage = source.path();
+        let target = stage.join("install");
+        fs::create_dir(stage.join("licenses")).unwrap();
+        for name in [
+            EXE,
+            KILN,
+            "LICENSE",
+            "THIRD-PARTY-NOTICES",
+            NATIVE_BUILD,
+            "RUST-LICENSES.json",
+            "licenses/Frida-wxWindows.txt",
+            "licenses/LGPL-2.0.txt",
+        ] {
+            fs::write(stage.join(name), name).unwrap();
+        }
+        #[cfg(unix)]
+        for name in [EXE, KILN] {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(stage.join(name), fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        assert!(copy_release(stage, &target).unwrap());
+        assert!(!copy_release(stage, &target).unwrap());
+        fs::remove_file(target.join(KILN)).unwrap();
+        assert!(copy_release(stage, &target).unwrap());
+        assert_eq!(fs::read(target.join(KILN)).unwrap(), KILN.as_bytes());
+        fs::write(target.join(KILN), "stale").unwrap();
+        assert!(copy_release(stage, &target).unwrap());
+        assert_eq!(fs::read(target.join(KILN)).unwrap(), KILN.as_bytes());
+        fs::write(stage.join(KILN), "new compiler").unwrap();
+        fs::write(stage.join(EXE), "new vojo").unwrap();
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::OpenOptionsExt;
+            // Allow the comparison read but deny the final executable rename.
+            let _locked = fs::OpenOptions::new()
+                .read(true)
+                .share_mode(windows_sys::Win32::Storage::FileSystem::FILE_SHARE_READ)
+                .open(target.join(EXE))
+                .unwrap();
+            let error = copy_release(stage, &target).unwrap_err();
+            assert!(error.to_string().contains("Cannot install Vojo"));
+            assert_eq!(fs::read(target.join(KILN)).unwrap(), KILN.as_bytes());
+            assert_eq!(fs::read(target.join(EXE)).unwrap(), EXE.as_bytes());
+        }
+        assert!(copy_release(stage, &target).unwrap());
+        assert_eq!(fs::read(target.join(KILN)).unwrap(), b"new compiler");
+        assert_eq!(fs::read(target.join(EXE)).unwrap(), b"new vojo");
+        fs::remove_file(stage.join(KILN)).unwrap();
+        fs::write(stage.join(EXE), "incomplete upgrade").unwrap();
+        assert!(copy_release(stage, &target).is_err());
+        assert_eq!(fs::read(target.join(EXE)).unwrap(), b"new vojo");
+        assert_eq!(fs::read(target.join(KILN)).unwrap(), b"new compiler");
+    }
+
+    #[test]
+    fn replaces_files_and_preserves_a_complete_executable() {
+        let temp = tempfile::tempdir().unwrap();
+        let source = temp.path().join("source");
+        let target = temp.path().join("vojo.exe");
+        fs::write(&source, b"new").unwrap();
+        fs::write(&target, b"old").unwrap();
+        replace(&source, &target).unwrap();
+        assert_eq!(fs::read(target).unwrap(), b"new");
     }
 }

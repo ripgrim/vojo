@@ -25,7 +25,7 @@ struct Cli {
 }
 #[derive(Subcommand)]
 enum Command {
-    /// Download and install the latest release after verifying its SHA-256.
+    /// Update Vojo and Kiln together after verifying the release SHA-256.
     Update,
     /// Run native behavior and recovery/reopen checks in owned disposable processes.
     ProbeStudio {
@@ -43,7 +43,7 @@ enum Command {
         #[arg(long)]
         instructions: bool,
     },
-    /// Install this release onto your user PATH. No administrator access required.
+    /// Install Vojo and Kiln onto your user PATH. No administrator access required.
     Install,
     /// Pick a Studio window and folder, then start two-way sync in the background.
     Start {

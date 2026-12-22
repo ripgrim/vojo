@@ -21,7 +21,8 @@ mkdir -p "$root/bin" "$root/project" "$root/home"
 unzip -q "$archive" -d "$root/bin"
 export HOME="$root/home"
 export PATH=/usr/bin:/bin:/usr/sbin:/sbin
-"$exe" --version
+version=$("$exe" --version)
+[ "$("$root/bin/kiln" --version)" = "kiln ${version#vojo }" ]
 started=$("$exe" serve --root "$root/project" --background)
 pid=$(printf '%s' "$started" | /usr/bin/python3 -I -c 'import json,sys; print(json.load(sys.stdin)["pid"])')
 status=$("$exe" status --root "$root/project")
@@ -37,5 +38,13 @@ if [ "$test_install" = "--test-install" ]; then
     link="$HOME/.local/bin/vojo"
     [ "$(readlink "$link")" = "$HOME/.local/share/vojo/vojo" ] || { echo "Install did not link $link" >&2; exit 1; }
     PATH="$HOME/.local/bin:$PATH" vojo --version
-    echo "User install and repeated install passed."
+    [ "$(readlink "$HOME/.local/bin/kiln")" = "$HOME/.local/share/vojo/kiln" ]
+    export PATH="$HOME/.local/bin:$PATH"
+    [ "$(kiln --version)" = "kiln ${version#vojo }" ]
+    mkdir -p "$root/project/src/ReplicatedStorage"
+    echo 'name = "Smoke"' > "$root/project/kiln.toml"
+    echo 'return {}' > "$root/project/src/ReplicatedStorage/Config.luau"
+    kiln "$root/project"
+    test -s "$root/project/dist/Smoke.dev.vrtx"
+    echo "Vojo and Kiln install, repeated install and build passed."
 fi

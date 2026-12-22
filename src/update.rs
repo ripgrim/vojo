@@ -111,58 +111,6 @@ fn extract(bytes: &[u8], root: &Path) -> Result<()> {
     Ok(())
 }
 
-fn replace(source: &Path, target: &Path) -> Result<()> {
-    let parent = target.parent().context("Missing installation directory")?;
-    let stage = tempfile::Builder::new()
-        .prefix(".vojo-update-")
-        .tempdir_in(parent)?;
-    let staged = stage.path().join("new");
-    fs::copy(source, &staged)?;
-    ensure!(
-        fs::read(source)? == fs::read(&staged)?,
-        "Staged file hash differs"
-    );
-    // rename(2) replaces the target atomically and a running vojo keeps its
-    // inode, so Unix never leaves the installed path empty.
-    #[cfg(unix)]
-    {
-        fs::rename(&staged, target)?;
-        Ok(())
-    }
-    #[cfg(windows)]
-    replace_with_backup(&staged, target)
-}
-
-#[cfg(windows)]
-fn replace_with_backup(staged: &Path, target: &Path) -> Result<()> {
-    let parent = target.parent().context("Missing installation directory")?;
-    let backup = parent.join(format!(".vojo-old-{}", uuid::Uuid::new_v4()));
-    let existed = target.exists();
-    if existed {
-        fs::rename(target, &backup)
-            .context("Cannot move installed file; close Vojo clients and retry")?;
-    }
-    if let Err(error) = fs::rename(staged, target) {
-        if existed {
-            fs::rename(&backup, target).context("Update failed and backup restoration failed")?;
-        }
-        return Err(error.into());
-    }
-    if existed && fs::remove_file(&backup).is_err() {
-        // Windows retains a running executable until all its users exit.
-        use std::os::windows::ffi::OsStrExt;
-        let path: Vec<_> = backup.as_os_str().encode_wide().chain(Some(0)).collect();
-        unsafe {
-            windows_sys::Win32::Storage::FileSystem::MoveFileExW(
-                path.as_ptr(),
-                std::ptr::null(),
-                windows_sys::Win32::Storage::FileSystem::MOVEFILE_DELAY_UNTIL_REBOOT,
-            );
-        }
-    }
-    Ok(())
-}
-
 /// The release archive suffix for this build's platform.
 #[cfg(windows)]
 const PLATFORM: &str = "windows-x86_64";
@@ -228,25 +176,15 @@ pub async fn run() -> Result<()> {
         target.join(EXE).is_file(),
         "Install Vojo first with: vojo install"
     );
-    let files = crate::install::release_files(stage.path())?;
-    // Install notices first; replacing the executable is the final step.
-    for file in files.iter().filter(|p| p.as_path() != Path::new(EXE)) {
-        let destination = target.join(file);
-        fs::create_dir_all(destination.parent().unwrap())?;
-        replace(&stage.path().join(file), &destination)?;
-    }
-    let new_exe = fs::read(stage.path().join(EXE))?;
-    if fs::read(target.join(EXE))? == new_exe {
-        println!("Vojo {version} is already installed (hash matches).");
-    } else {
-        replace(&stage.path().join(EXE), &target.join(EXE))?;
-        ensure!(
-            fs::read(target.join(EXE))? == new_exe,
-            "Installed executable differs from verified download"
-        );
+    let changed = crate::install::copy_release(stage.path(), &target)?;
+    #[cfg(unix)]
+    crate::install::link_tools(&target)?;
+    if changed {
         println!(
-            "Updated to Vojo {version}. Restart running Vojo servers and MCP clients to use it."
+            "Updated Vojo and Kiln to {version}. Restart running Vojo servers and MCP clients to use them."
         );
+    } else {
+        println!("Vojo and Kiln {version} are already installed (hashes match).");
     }
     Ok(())
 }
@@ -303,15 +241,5 @@ mod tests {
         assert!(verify(b"corrupted", &sums, "release.zip").is_err());
         assert!(verify(b"archive", &sums, "other.zip").is_err());
         assert!(verify(b"archive", &format!("{sums}{sums}"), "release.zip").is_err());
-    }
-    #[test]
-    fn replaces_files_and_preserves_a_complete_executable() {
-        let temp = tempfile::tempdir().unwrap();
-        let source = temp.path().join("source");
-        let target = temp.path().join("vojo.exe");
-        fs::write(&source, b"new").unwrap();
-        fs::write(&target, b"old").unwrap();
-        replace(&source, &target).unwrap();
-        assert_eq!(fs::read(target).unwrap(), b"new");
     }
 }

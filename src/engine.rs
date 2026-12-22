@@ -158,7 +158,10 @@ impl Engine {
         Ok(plan)
     }
     fn persist(&self) -> Result<()> {
-        files::json_write(&self.root, ".vojo/baseline.json", &json!(self.base))
+        self.save_baseline(&self.base)
+    }
+    fn save_baseline(&self, baseline: &BTreeMap<String, Value>) -> Result<()> {
+        files::json_write(&self.root, ".vojo/baseline.json", &json!(baseline))
     }
     fn read(&mut self, script_id: &str) -> Result<Value> {
         id(script_id)?;
@@ -288,22 +291,101 @@ impl Engine {
         }
         Ok(json!({"path":path,"kind":item["kind"],"backup":backup}))
     }
+    // An empty project can import a whole reviewed snapshot without changing
+    // Studio. Verify both sides together before committing a single baseline.
+    fn import_snapshot(&mut self, plan: &Value) -> Result<Vec<Value>> {
+        let actions = plan["actions"].as_array().unwrap();
+        let mut parents = BTreeSet::new();
+        for item in actions {
+            let path = string(item, "path")?;
+            for (i, _) in path.match_indices('/') {
+                parents.insert(&path[..i]);
+            }
+        }
+        let mut results = Vec::with_capacity(actions.len());
+        for item in actions {
+            let path = string(item, "path")?;
+            let remote = &item["remote"];
+            let source = string(remote, "source")?;
+            let file = files::local_file(
+                &self.root,
+                path,
+                string(remote, "class_name")?,
+                parents.contains(path),
+            )?;
+            let backup = files::backup(
+                &self.root,
+                &json!({"operation":"sync","before":item,"source":source,"file":file}),
+            )?;
+            // Never replace a file that appeared after the preview.
+            files::cas(&self.root, &file, None, source)?;
+            results.push(json!({"path":path,"kind":"create_local","backup":backup}));
+        }
+
+        // Plans are sorted by canonical script path. An adopt proves local
+        // class and source match. Also check Studio identities and context.
+        let verified = self.current_plan()?;
+        let after = verified["actions"].as_array().unwrap();
+        ensure!(
+            verified["context"] == plan["context"]
+                && verified["conflicts"].as_array().unwrap().is_empty()
+                && after.len() == actions.len()
+                && after
+                    .iter()
+                    .zip(actions)
+                    .all(|(now, original)| now["kind"] == "adopt"
+                        && now["remote"] == original["remote"]),
+            "Sources changed during import. Review the files and preview again."
+        );
+        let mut baseline = BTreeMap::new();
+        for item in after {
+            let local = &item["local"];
+            let path = string(local, "path")?;
+            baseline.insert(
+                path.to_owned(),
+                json!({
+                    "path":path,"class_name":local["class_name"],"source":local["source"]
+                }),
+            );
+        }
+        self.save_baseline(&baseline)?;
+        self.base = baseline;
+        self.event("info", &format!("Imported {} scripts", results.len()));
+        Ok(results)
+    }
     fn apply_plan(&mut self, plan: Value) -> Result<Value> {
         let mut results = Vec::new();
         let mut errors = Vec::new();
-        for item in plan["actions"].as_array().unwrap() {
-            if item["kind"] == "adopt"
-                && item["base"]["source"] == item["local"]["source"]
-                && item["base"]["class_name"] == item["local"]["class_name"]
-            {
-                continue;
-            }
-            match self.execute(item, None) {
-                Ok(v) => results.push(v),
-                Err(e) if e.is::<BuildError>() => return Err(e),
+        let actions = plan["actions"].as_array().unwrap();
+        if self.kiln.is_none()
+            && self.base.is_empty()
+            && actions.len() > 1
+            && plan["conflicts"].as_array().unwrap().is_empty()
+            && actions.iter().all(|item| item["kind"] == "create_local")
+        {
+            match self.import_snapshot(&plan) {
+                Ok(imported) => results = imported,
                 Err(e) => {
-                    errors.push(json!({"path":item["path"],"error":e.to_string()}));
-                    self.event("error", &format!("Sync failed for {}: {e}", item["path"]));
+                    self.watching = false;
+                    self.last_error = Some(e.to_string());
+                    return Err(e);
+                }
+            }
+        } else {
+            for item in actions {
+                if item["kind"] == "adopt"
+                    && item["base"]["source"] == item["local"]["source"]
+                    && item["base"]["class_name"] == item["local"]["class_name"]
+                {
+                    continue;
+                }
+                match self.execute(item, None) {
+                    Ok(v) => results.push(v),
+                    Err(e) if e.is::<BuildError>() => return Err(e),
+                    Err(e) => {
+                        errors.push(json!({"path":item["path"],"error":e.to_string()}));
+                        self.event("error", &format!("Sync failed for {}: {e}", item["path"]));
+                    }
                 }
             }
         }
@@ -654,6 +736,8 @@ mod tests {
     #[derive(Default)]
     struct Fake {
         scripts: Vec<Value>,
+        snapshots: usize,
+        edit_on_snapshot: Option<usize>,
         race: bool,
         fail: bool,
     }
@@ -661,7 +745,15 @@ mod tests {
         fn call(&mut self, m: &str, a: Value) -> Result<Value> {
             let mut f = self.borrow_mut();
             match m {
-                "snapshot" | "list" => Ok(json!({"context":"fixture","scripts":f.scripts})),
+                "snapshot" | "list" => {
+                    if m == "snapshot" {
+                        f.snapshots += 1;
+                        if f.edit_on_snapshot == Some(f.snapshots) {
+                            f.scripts[0]["source"] = json!("concurrent");
+                        }
+                    }
+                    Ok(json!({"context":"fixture","scripts":f.scripts}))
+                }
                 "output" => Ok(json!({"delivered":true})),
                 "read" => {
                     let mut v = f.scripts.iter().find(|r| r["id"] == a[0]).unwrap().clone();
@@ -765,6 +857,90 @@ mod tests {
         assert_eq!(std::fs::read_to_string(file).unwrap(), updated);
         assert!(!root.join("ReplicatedStorage").exists());
     }
+    #[test]
+    fn initial_import_checks_the_whole_project_in_three_snapshots() {
+        let (dir, mut engine, studio) = fixture();
+        add(&studio, "ReplicatedStorage/Packages", "parent");
+        for i in 1..72 {
+            add(
+                &studio,
+                &format!("ReplicatedStorage/Packages/Chunk{i}"),
+                "child",
+            );
+        }
+        let original = studio.borrow().scripts.clone();
+        let report = sync(&mut engine);
+        assert_eq!(studio.borrow().snapshots, 3); // preview, confirm, verify
+        assert_eq!(studio.borrow().scripts, original);
+        assert_eq!(report["results"].as_array().unwrap().len(), 72);
+        assert_eq!(report["errors"], json!([]));
+        let root = dir.path();
+        assert_eq!(
+            files::read(root, "ReplicatedStorage/Packages/init.luau", 100)
+                .unwrap()
+                .as_deref(),
+            Some("parent")
+        );
+        assert_eq!(
+            files::read(root, "ReplicatedStorage/Packages/Chunk1.luau", 100)
+                .unwrap()
+                .as_deref(),
+            Some("child")
+        );
+        for row in report["results"].as_array().unwrap() {
+            assert!(root.join(row["backup"].as_str().unwrap()).exists());
+        }
+        let mut reloaded = Engine::new(root.to_owned()).unwrap();
+        assert_eq!(reloaded.base.len(), 72);
+        reloaded.bridge = Some(Box::new(studio.clone()));
+        files::cas(
+            root,
+            "ReplicatedStorage/Packages/init.luau",
+            Some("parent"),
+            "new",
+        )
+        .unwrap();
+        let report = sync(&mut reloaded);
+        assert_eq!(report["results"][0]["kind"], "push");
+        assert_eq!(studio.borrow().scripts[0]["source"], "new");
+    }
+
+    #[test]
+    fn concurrent_studio_edit_aborts_import_without_accepting_a_baseline() {
+        let (dir, mut engine, studio) = fixture();
+        add(&studio, "ReplicatedStorage/A", "a");
+        add(&studio, "ReplicatedStorage/B", "b");
+        studio.borrow_mut().edit_on_snapshot = Some(3);
+        let plan = engine.dispatch("two_way_preview", json!({})).unwrap();
+        let err = engine
+            .dispatch("two_way_start", json!({"plan_id":plan["plan_id"]}))
+            .unwrap_err();
+        assert!(err.to_string().contains("changed during import"));
+        assert!(!engine.watching);
+        assert!(engine.base.is_empty());
+        assert!(!dir.path().join(".vojo/baseline.json").exists());
+        assert_eq!(studio.borrow().scripts[0]["source"], "concurrent");
+        let next = engine.dispatch("two_way_preview", json!({})).unwrap();
+        assert_eq!(next["conflicts"][0]["kind"], "initial_conflict");
+    }
+
+    #[test]
+    fn initial_import_preserves_a_file_created_after_preview() {
+        let (dir, mut engine, studio) = fixture();
+        add(&studio, "ReplicatedStorage/A", "a");
+        add(&studio, "ReplicatedStorage/B", "b");
+        let plan = engine.current_plan().unwrap();
+        let file = "ReplicatedStorage/B.luau";
+        files::cas(dir.path(), file, None, "local edit").unwrap();
+        assert!(engine.apply_plan(plan).is_err());
+        assert_eq!(
+            files::read(dir.path(), file, 100).unwrap().as_deref(),
+            Some("local edit")
+        );
+        assert!(engine.base.is_empty());
+        assert_eq!(studio.borrow().scripts[1]["source"], "b");
+    }
+
     #[test]
     fn creates_both_directions_and_restarts() {
         let (d, mut e, f) = fixture();

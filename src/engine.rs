@@ -1,5 +1,6 @@
 use crate::{
     files,
+    kiln::{BuildError, Kiln},
     native::{Bridge, hash},
     reconcile,
 };
@@ -25,6 +26,7 @@ impl Native for Bridge {
     }
 }
 pub struct Engine {
+    kiln: Option<Kiln>,
     pub root: PathBuf,
     pub bridge: Option<Box<dyn Native>>,
     pub pid: Option<u32>,
@@ -77,6 +79,7 @@ impl Engine {
             );
         }
         Ok(Self {
+            kiln: Kiln::open(&root)?,
             root,
             bridge: None,
             pid: None,
@@ -138,9 +141,18 @@ impl Engine {
         Ok(v)
     }
     fn current_plan(&mut self) -> Result<Value> {
-        let local = files::scan(&self.root)?;
+        let local = if let Some(kiln) = &mut self.kiln {
+            kiln.snapshot()?.to_vec()
+        } else {
+            files::scan(&self.root)?
+        };
         let remote = self.snapshot()?;
-        let mut plan = reconcile::plan(&self.base, &local, remote["scripts"].as_array().unwrap());
+        let mut plan = reconcile::plan(
+            &self.base,
+            &local,
+            remote["scripts"].as_array().unwrap(),
+            self.kiln.is_some(),
+        );
         plan["context"] = remote["context"].clone();
         plan["plan_id"] = json!(hash(plan.to_string()));
         Ok(plan)
@@ -207,6 +219,10 @@ impl Engine {
         } else {
             string(l, "source")?
         };
+        ensure!(
+            self.kiln.is_none() || l["source"] == chosen,
+            "Kiln output is read-only"
+        );
         let class = if !l.is_null() {
             string(l, "class_name")?
         } else {
@@ -254,10 +270,11 @@ impl Engine {
                     && s["class_name"] == class),
             "Studio changed before baseline commit"
         );
-        ensure!(
-            files::read(&self.root, &file, files::MAX_SOURCE)?.as_deref() == Some(chosen),
-            "Local file changed before baseline commit"
-        );
+        let unchanged = match &mut self.kiln {
+            Some(kiln) => kiln.snapshot()?.contains(l),
+            None => files::read(&self.root, &file, files::MAX_SOURCE)?.as_deref() == Some(chosen),
+        };
+        ensure!(unchanged, "Local file changed before baseline commit");
         self.base.insert(
             path.to_owned(),
             json!({"path":path,"class_name":class,"source":chosen}),
@@ -283,6 +300,7 @@ impl Engine {
             }
             match self.execute(item, None) {
                 Ok(v) => results.push(v),
+                Err(e) if e.is::<BuildError>() => return Err(e),
                 Err(e) => {
                     errors.push(json!({"path":item["path"],"error":e.to_string()}));
                     self.event("error", &format!("Sync failed for {}: {e}", item["path"]));
@@ -317,6 +335,9 @@ impl Engine {
         }
         let result = (|| -> Result<()> {
             let plan = self.current_plan()?;
+            if self.kiln.is_some() && self.last_error.take().is_some() {
+                self.event("info", "Kiln build recovered");
+            }
             let key = string(&plan, "plan_id")?.to_owned();
             if self.stable.as_deref() == Some(&key) && self.settled.as_deref() != Some(&key) {
                 self.apply_plan(plan)?;
@@ -326,6 +347,15 @@ impl Engine {
             Ok(())
         })();
         if let Err(e) = result {
+            if e.is::<BuildError>() {
+                self.stable = None;
+                let message = e.to_string();
+                if self.last_error.as_ref() != Some(&message) {
+                    self.event("error", &message);
+                    self.last_error = Some(message);
+                }
+                return;
+            }
             self.watching = false;
             self.last_error = Some(e.to_string());
             self.event("error", &format!("Sync stopped: {e}"));
@@ -528,7 +558,9 @@ impl Engine {
                 let r = self.apply_plan(p)?;
                 self.event(
                     "info",
-                    if self.watching {
+                    if self.kiln.is_some() {
+                        "Kiln output synced"
+                    } else if self.watching {
                         "Two-way sync watching"
                     } else {
                         "Two-way sync applied"
@@ -568,9 +600,18 @@ impl Engine {
                     .ok_or_else(|| anyhow::anyhow!("Conflict changed; read it again"))?
                     .clone();
                 ensure!(
-                    ["initial_conflict", "both_changed", "deletion_or_move"]
-                        .contains(&item["kind"].as_str().unwrap_or("")),
+                    [
+                        "initial_conflict",
+                        "both_changed",
+                        "deletion_or_move",
+                        "studio_edit"
+                    ]
+                    .contains(&item["kind"].as_str().unwrap_or("")),
                     "Fix the namespace or class conflict manually"
+                );
+                ensure!(
+                    self.kiln.is_none() || a["choice"] == "local",
+                    "Edit Kiln sources locally and choose local"
                 );
                 let selected = match string(&a, "choice")? {
                     "local" => string(&item["local"], "source")?,
@@ -672,6 +713,57 @@ mod tests {
         let mut f = f.borrow_mut();
         let id = (f.scripts.len() + 1).to_string();
         f.scripts.push(json!({"id":id,"path":path,"name":path.split('/').next_back().unwrap(),"class_name":"ModuleScript","source":source}));
+    }
+    #[test]
+    #[ignore = "requires a built Kiln executable in KILN_TEST_BIN"]
+    fn kiln_watch_recovers_and_never_overwrites_sources() {
+        let (d, mut e, f) = fixture();
+        let root = d.path();
+        let exe = PathBuf::from(std::env::var_os("KILN_TEST_BIN").unwrap());
+        std::fs::write(root.join("kiln.toml"), "name = 'Demo'").unwrap();
+        std::fs::write(
+            root.join("luaux.toml"),
+            "[factory]\nbackend='table'\ncreate='make'",
+        )
+        .unwrap();
+        let dir = root.join("src/ReplicatedStorage");
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("A.luaux");
+        std::fs::write(
+            &file,
+            "local make = require(script.Parent.B)\nreturn <Frame />",
+        )
+        .unwrap();
+        std::fs::write(dir.join("B.luau"), "return 7").unwrap();
+        e.kiln = Some(Kiln::spawn(root, &exe).unwrap());
+        assert_eq!(sync(&mut e)["errors"], json!([]));
+        assert_eq!(f.borrow().scripts.len(), 2);
+        let original = f.borrow().scripts.clone();
+        assert!(!original[0]["source"].as_str().unwrap().contains("<Frame"));
+        e.watching = true;
+        std::fs::write(&file, "return <Frame>").unwrap();
+        e.tick();
+        assert!(e.watching && e.last_error.as_ref().unwrap().contains("A.luaux"));
+        assert_eq!(f.borrow().scripts, original);
+        let updated = "local make = require(script.Parent.B)\nreturn <TextLabel />";
+        std::fs::write(&file, updated).unwrap();
+        e.tick();
+        e.tick();
+        assert!(e.watching && e.last_error.is_none());
+        assert_ne!(f.borrow().scripts[0]["source"], original[0]["source"]);
+        assert_eq!(f.borrow().scripts[1], original[1]);
+        f.borrow_mut().scripts[0]["source"] = json!("studio edit");
+        add(&f, "ReplicatedStorage/Extra", "extra");
+        let conflicts = sync(&mut e)["conflicts"].clone();
+        assert_eq!(conflicts[0]["kind"], "studio_edit");
+        assert_eq!(conflicts[1]["kind"], "studio_only");
+        let mut choice = conflicts[0].clone();
+        choice["choice"] = json!("studio");
+        assert!(e.dispatch("two_way_resolve", choice.clone()).is_err());
+        choice["choice"] = json!("local");
+        e.dispatch("two_way_resolve", choice).unwrap();
+        assert_eq!(std::fs::read_to_string(file).unwrap(), updated);
+        assert!(!root.join("ReplicatedStorage").exists());
     }
     #[test]
     fn creates_both_directions_and_restarts() {

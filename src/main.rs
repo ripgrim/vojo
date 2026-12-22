@@ -2,6 +2,7 @@ mod compatibility;
 mod engine;
 mod files;
 mod install;
+mod kiln;
 #[cfg(windows)]
 mod launch;
 #[cfg(unix)]

@@ -481,7 +481,8 @@ mod tests {
             "duplicate",
         )
         .unwrap();
-        let plan = crate::reconcile::plan(&Default::default(), &scan(dir.path()).unwrap(), &[]);
+        let plan =
+            crate::reconcile::plan(&Default::default(), &scan(dir.path()).unwrap(), &[], false);
         assert!(
             plan["conflicts"]
                 .as_array()
@@ -490,7 +491,7 @@ mod tests {
                 .any(|r| r["kind"] == "duplicate_path")
         );
         fs::remove_file(dir.path().join("ReplicatedStorage/Fusion/init.luau")).unwrap();
-        assert!(crate::reconcile::plan(&Default::default(),&scan(dir.path()).unwrap(),&[])["conflicts"].as_array().unwrap().is_empty());
+        assert!(crate::reconcile::plan(&Default::default(),&scan(dir.path()).unwrap(),&[],false)["conflicts"].as_array().unwrap().is_empty());
     }
     #[test]
     fn windows_names_and_traversal_are_rejected() {

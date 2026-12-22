@@ -45,7 +45,7 @@ pub fn default_root(explicit: Option<PathBuf>) -> Result<PathBuf> {
         return files::root(&root);
     }
     let cwd = std::env::current_dir()?;
-    if cwd.join(".vojo").is_dir() {
+    if cwd.join(".vojo").is_dir() || cwd.join("kiln.toml").is_file() {
         return files::root(&cwd);
     }
     files::root(&recent()?.first().cloned().unwrap_or(cwd))
@@ -72,7 +72,10 @@ fn ask(prompt: &str) -> Result<String> {
 fn choose_root() -> Result<Option<PathBuf>> {
     let cwd = files::root(&std::env::current_dir()?)?;
     let mut options = Vec::new();
-    if cwd.join(".vojo").is_dir() || files::SERVICES.iter().any(|s| cwd.join(s).is_dir()) {
+    if cwd.join(".vojo").is_dir()
+        || cwd.join("kiln.toml").is_file()
+        || files::SERVICES.iter().any(|s| cwd.join(s).is_dir())
+    {
         options.push(cwd.clone());
     }
     for path in recent()?.into_iter().chain(Some(cwd.clone())) {
@@ -305,6 +308,7 @@ pub async fn start(folder: Option<PathBuf>, pid: Option<u32>, yes: bool) -> Resu
         },
     };
     println!("Folder: {}", display(&root));
+    let compiled = root.join("kiln.toml").try_exists()?;
     let existing = server::running(&root).await;
     let mut created = false;
     let ep = if let Some(ep) = existing {
@@ -345,7 +349,7 @@ pub async fn start(folder: Option<PathBuf>, pid: Option<u32>, yes: bool) -> Resu
         let status = server::remote(&ep, "sync_status", json!({})).await?;
         if status["watching"] == true {
             remember(&root)?;
-            println!("Two-way sync is already running. Conflicts: {}", status["conflict_count"]);
+            println!("Sync is already running. Conflicts: {}", status["conflict_count"]);
             return Ok(true);
         }
         let plan = server::remote(&ep, "two_way_preview", json!({})).await?;
@@ -359,13 +363,14 @@ pub async fn start(folder: Option<PathBuf>, pid: Option<u32>, yes: bool) -> Resu
             println!("Use Claude to review and resolve them.");
         }
         if !yes {
-            let answer = ask("\nStart two-way sync? [Y/n]: ")?;
+            let answer = ask(if compiled { "\nSync Kiln output to Studio? [Y/n]: " } else { "\nStart two-way sync? [Y/n]: " })?;
             if !answer.is_empty() && !answer.eq_ignore_ascii_case("y") && !answer.eq_ignore_ascii_case("yes") { return Ok(false); }
         }
         let applied = server::remote(&ep, "two_way_start", json!({"plan_id":plan["plan_id"],"watch":true})).await?;
         ensure!(applied["watching"] == true, "Sync stopped: {}", applied["errors"]);
         remember(&root)?;
-        println!("\nSyncing both ways in the background. You can close this terminal.\nEvents appear in Studio's Output pane. Save your project in Studio.\n\nClaude Code: vojo setup claude\nStatus:      vojo status\nStop:        vojo stop");
+        let mode = if compiled { "Syncing Kiln output to Studio" } else { "Syncing both ways" };
+        println!("\n{mode} in the background. You can close this terminal.\nEvents appear in Studio's Output pane. Save your project in Studio.\n\nClaude Code: vojo setup claude\nStatus:      vojo status\nStop:        vojo stop");
         Ok::<bool, anyhow::Error>(true)
     }.await;
     if created && !matches!(result, Ok(true)) {

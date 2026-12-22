@@ -1,6 +1,11 @@
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
-pub fn plan(base: &BTreeMap<String, Value>, local: &[Value], remote: &[Value]) -> Value {
+pub fn plan(
+    base: &BTreeMap<String, Value>,
+    local: &[Value],
+    remote: &[Value],
+    compiled: bool,
+) -> Value {
     let mut paths: BTreeSet<String> = base.keys().cloned().collect();
     for r in local.iter().chain(remote) {
         paths.insert(r["path"].as_str().unwrap_or("").to_owned());
@@ -44,6 +49,8 @@ pub fn plan(base: &BTreeMap<String, Value>, local: &[Value], remote: &[Value]) -
             > 1
         {
             "class_mismatch"
+        } else if compiled && l.is_null() {
+            "studio_only"
         } else if l.is_null() {
             "create_local"
         } else if r.is_null() {
@@ -52,6 +59,8 @@ pub fn plan(base: &BTreeMap<String, Value>, local: &[Value], remote: &[Value]) -
             "adopt"
         } else if b.is_null() {
             "initial_conflict"
+        } else if compiled && l["source"] == b["source"] {
+            "studio_edit"
         } else if l["source"] == b["source"] {
             "pull"
         } else if r["source"] == b["source"] {
@@ -104,6 +113,7 @@ mod tests {
                 &b,
                 &local.map(r).into_iter().collect::<Vec<_>>(),
                 &remote.map(r).into_iter().collect::<Vec<_>>(),
+                false,
             );
             assert_eq!(
                 p["actions"]
@@ -121,14 +131,14 @@ mod tests {
     fn namespace_collisions() {
         let mut other = r("b");
         other["path"] = json!("ReplicatedStorage/a");
-        let p = plan(&BTreeMap::new(), &[r("a")], &[other]);
+        let p = plan(&BTreeMap::new(), &[r("a")], &[other], false);
         assert_eq!(p["conflicts"].as_array().unwrap().len(), 2);
     }
     #[test]
     fn scripts_can_contain_other_scripts() {
         let mut child = r("child");
         child["path"] = json!("ReplicatedStorage/A/Animation/Spring");
-        let p = plan(&BTreeMap::new(), &[], &[r("parent"), child]);
+        let p = plan(&BTreeMap::new(), &[], &[r("parent"), child], false);
         assert_eq!(p["conflicts"].as_array().unwrap().len(), 0);
         assert_eq!(p["actions"].as_array().unwrap().len(), 2);
     }
@@ -139,7 +149,7 @@ mod tests {
         let mut b = r("b");
         b["path"] = json!("ReplicatedStorage/A/Y/name");
         assert!(
-            plan(&BTreeMap::new(), &[a], &[b])["conflicts"]
+            plan(&BTreeMap::new(), &[a], &[b], false)["conflicts"]
                 .as_array()
                 .unwrap()
                 .is_empty()

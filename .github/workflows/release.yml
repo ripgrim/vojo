@@ -1,6 +1,5 @@
 name: Release
-# A tag on main publishes the archives that main's CI already built and
-# smoke-tested for that exact commit, without rebuilding anything.
+# Each platform ships the archive tested on main for the exact tagged commit.
 on:
   push:
     tags: ['v*']
@@ -9,20 +8,26 @@ permissions:
   contents: write
   actions: read
 
+env:
+  GH_TOKEN: ${{ github.token }}
+  GH_REPO: ${{ github.repository }}
+  TAG: ${{ github.ref_name }}
+
 jobs:
-  release:
+  windows:
     runs-on: ubuntu-24.04
     timeout-minutes: 45
+    outputs:
+      run: ${{ steps.ci.outputs.run }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
-          sparse-checkout: .github/release-notes.md
+          sparse-checkout: |
+            .github/release-notes.md
+            scripts/release-archive.sh
           sparse-checkout-cone-mode: false
-      - name: Wait for main's CI run of this commit
+      - name: Find main's CI run of this commit
         id: ci
-        env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
         run: |
           set -euo pipefail
           for _ in $(seq 1 20); do
@@ -32,26 +37,35 @@ jobs:
             sleep 6
           done
           [ -n "$run" ] || { echo "::error::Tag a commit on main; no main CI run exists for $GITHUB_SHA"; exit 1; }
-          # Exits non-zero if that run failed, so a red build is never released.
-          gh run watch "$run" --exit-status --interval 10 > /dev/null
           echo "run=$run" >> "$GITHUB_OUTPUT"
-      - name: Create draft release from those archives
+      - name: Publish the tested Windows package
         env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
-          TAG: ${{ github.ref_name }}
           RUN: ${{ steps.ci.outputs.run }}
         run: |
           set -euo pipefail
-          gh run download "$RUN" -n vojo-windows-x86_64 -D windows
-          gh run download "$RUN" -n vojo-macos-arm64 -D macos
-          version=${TAG#v}
-          mkdir dist
-          [ -f "windows/vojo-$version-windows-x86_64.zip" ] && [ -f "macos/vojo-$version-macos-arm64.zip" ] ||
-            { echo "::error::Tag $TAG does not match the version main built (Cargo.toml)"; exit 1; }
-          cp windows/*.zip macos/*.zip dist/
-          # One SHA256SUMS lists every archive; vojo update picks its own line.
-          cat windows/SHA256SUMS macos/SHA256SUMS | tr -d '\r' > dist/SHA256SUMS
-          (cd dist && sha256sum -c SHA256SUMS)
-          sed "s/{version}/$version/g" .github/release-notes.md > notes.md
-          gh release create "$TAG" dist/* --verify-tag --draft --title "Vojo $TAG" --notes-file notes.md
+          bash scripts/release-archive.sh windows-x86_64 build smoke pulse-editor
+          sed "s/{version}/${TAG#v}/g" .github/release-notes.md > notes.md
+          gh release create "$TAG" dist/* --verify-tag --title "Vojo $TAG" --notes-file notes.md
+
+  macos:
+    needs: windows
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          sparse-checkout: scripts/release-archive.sh
+          sparse-checkout-cone-mode: false
+      - name: Add the tested Mac package to the same release
+        env:
+          RUN: ${{ needs.windows.outputs.run }}
+        run: |
+          set -euo pipefail
+          bash scripts/release-archive.sh macos-arm64 build-macos
+          gh release download "$TAG" --dir current --pattern SHA256SUMS --pattern "vojo-${TAG#v}-windows-x86_64.zip"
+          # Retrying after an interrupted upload must keep exactly one checksum per platform.
+          (cd current && sha256sum vojo-*-windows-x86_64.zip) > SHA256SUMS
+          grep -Fxq -f SHA256SUMS current/SHA256SUMS
+          cat dist/SHA256SUMS >> SHA256SUMS
+          gh release upload "$TAG" SHA256SUMS --clobber
+          gh release upload "$TAG" dist/*.zip

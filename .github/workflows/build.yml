@@ -14,9 +14,8 @@ permissions:
   contents: read
 
 concurrency:
-  group: build-${{ github.event_name }}-${{ github.ref }}
-  # A newer push to a PR supersedes its older run; main runs always finish
-  # because release.yml publishes their archives.
+  # Only serialize PRs. A queued Mac runner must never block the next main build.
+  group: build-${{ github.event_name }}-${{ github.event.pull_request.number || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
@@ -150,17 +149,13 @@ jobs:
             dist/SHA256SUMS
           if-no-files-found: error
 
-  smoke-macos:
-    needs: build-macos
-    runs-on: macos-latest
-    timeout-minutes: 5
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      # Reuse the Mac runner, but test a fresh download of the uploaded archive.
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           name: vojo-macos-arm64
-          path: dist
+          path: smoke
       - name: Verify checksum and standalone startup
+        timeout-minutes: 5
         run: |
-          (cd dist && shasum -a 256 -c SHA256SUMS)
-          ./scripts/test-package.sh dist/*.zip --test-install
+          (cd smoke && shasum -a 256 -c SHA256SUMS)
+          ./scripts/test-package.sh smoke/*.zip --test-install

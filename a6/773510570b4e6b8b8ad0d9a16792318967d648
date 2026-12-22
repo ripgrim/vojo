@@ -1,0 +1,55 @@
+licenses/full-moon-MPL-2.0.txt
+  s_1541bd4f9e9edb::t_640347ec36e42c 1-347
+scripts/release-licenses.py
+  s_1541bd4f9e9edb::t_640347ec36e42c 1-35,37-72
+  s_1541bd4f9e9edb::t_0fa5f44cd829b1 36
+src/update.rs
+  s_1541bd4f9e9edb::t_e0386559dab8df 179-182,184,186-187
+licenses/luaux-MIT.txt
+  s_1541bd4f9e9edb::t_640347ec36e42c 1-21
+src/install.rs
+  s_1541bd4f9e9edb::t_7d207df6e50826 187,247,381-437,447
+  s_1541bd4f9e9edb::t_e0386559dab8df 2,100-105,108,133-167,169-186,188-207,210-223,226-246,248-280,285,293,295,352,438-446
+scripts/test-package.sh
+  s_1541bd4f9e9edb::t_4386620fee28b4 24-25,41-49
+src/main.rs
+  s_1541bd4f9e9edb::t_e0386559dab8df 28,46
+examples/pulse/DEVELOPMENT.md
+  s_1541bd4f9e9edb::t_4386620fee28b4 7
+Cargo.toml
+  s_1541bd4f9e9edb::t_e0386559dab8df 3
+kiln/Cargo.toml
+  s_1541bd4f9e9edb::t_e0386559dab8df 3
+THIRD-PARTY-NOTICES
+  s_1541bd4f9e9edb::t_640347ec36e42c 17-26
+scripts/package.ps1
+  s_1541bd4f9e9edb::t_640347ec36e42c 17-26,28
+scripts/package.sh
+  s_1541bd4f9e9edb::t_640347ec36e42c 21-27,30
+kiln/USAGE.md
+  s_1541bd4f9e9edb::t_4386620fee28b4 5-8,16-18
+.github/release-notes.md
+  s_1541bd4f9e9edb::t_4386620fee28b4 1-8,13
+scripts/test-package.ps1
+  s_1541bd4f9e9edb::t_4386620fee28b4 15-18,45-53
+Cargo.lock
+  s_1541bd4f9e9edb::t_f5c70bf1ee9231 2025
+kiln/Cargo.lock
+  s_1541bd4f9e9edb::t_a71dab251e7b4f 346
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "a6773510570b4e6b8b8ad0d9a16792318967d648",
+  "prompts": {},
+  "sessions": {
+    "s_1541bd4f9e9edb": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a29d2c-37b2-7472-a11b-05f8b0017019",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "grim <75869731+ripgrim@users.noreply.github.com>"
+    }
+  }
+}

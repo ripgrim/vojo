@@ -57,7 +57,6 @@ pub async fn background(root: &Path, pid: Option<u32>) -> Result<Endpoint> {
     let dir = state_dir(root)?;
     fs::create_dir_all(&dir)?;
     let log = dir.join("server.log");
-    #[cfg(windows)]
     let start = fs::metadata(&log).map_or(0, |meta| meta.len());
     let child = crate::launch::spawn(root, pid)?;
     for _ in 0..600 {
@@ -65,6 +64,26 @@ pub async fn background(root: &Path, pid: Option<u32>) -> Result<Endpoint> {
             #[cfg(windows)]
             if let Some(detail) = crate::launch::failure_detail(&log, start, child.pid) {
                 anyhow::bail!("Server exited ({status}): {detail}\nLog: {}", log.display());
+            }
+            // Surface the server's own last error instead of only a log path.
+            #[cfg(unix)]
+            if let Some(reason) = fs::read(&log).ok().and_then(|bytes| {
+                let text = String::from_utf8_lossy(bytes.get(start as usize..)?).into_owned();
+                // main's error is "Error: <message>" followed by its causes.
+                let lines: Vec<&str> = text.lines().map(str::trim).collect();
+                lines
+                    .iter()
+                    .rposition(|l| l.starts_with("Error: "))
+                    .map(|i| lines[i].trim_start_matches("Error: ").to_owned())
+                    .or_else(|| {
+                        lines
+                            .iter()
+                            .rev()
+                            .find(|l| !l.is_empty())
+                            .map(|l| (*l).to_owned())
+                    })
+            }) {
+                anyhow::bail!("{reason}");
             }
             anyhow::bail!("Server exited ({status}); inspect {}", log.display());
         }
@@ -76,6 +95,23 @@ pub async fn background(root: &Path, pid: Option<u32>) -> Result<Endpoint> {
         tokio::time::sleep(Duration::from_millis(500)).await;
     }
     anyhow::bail!("Server is still starting; check vojo status and server.log")
+}
+/// The version a running server reports, if it answers.
+pub async fn version(ep: &Endpoint) -> Option<String> {
+    let v: Value = reqwest::Client::builder()
+        .no_proxy()
+        .timeout(Duration::from_secs(2))
+        .build()
+        .ok()?
+        .get(format!("http://127.0.0.1:{}/health", ep.port))
+        .bearer_auth(&ep.token)
+        .send()
+        .await
+        .ok()?
+        .json()
+        .await
+        .ok()?;
+    v["version"].as_str().map(str::to_owned)
 }
 pub async fn running(root: &Path) -> Option<Endpoint> {
     let ep = endpoint(root).ok()?;

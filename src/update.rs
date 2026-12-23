@@ -117,9 +117,50 @@ const PLATFORM: &str = "windows-x86_64";
 #[cfg(not(windows))]
 const PLATFORM: &str = "macos-arm64";
 
+async fn latest(client: &reqwest::Client) -> Result<(Release, String)> {
+    let release: Release = serde_json::from_slice(
+        &download(
+            client,
+            "https://api.github.com/repos/ripgrim/vojo/releases/latest",
+            1024 * 1024,
+        )
+        .await?,
+    )?;
+    let version = release
+        .tag_name
+        .strip_prefix('v')
+        .context("Invalid release tag")?
+        .to_owned();
+    ensure!(
+        !version.is_empty() && version.bytes().all(|b| b.is_ascii_digit() || b == b'.'),
+        "Invalid release version"
+    );
+    Ok((release, version))
+}
+fn client(timeout: std::time::Duration) -> Result<reqwest::Client> {
+    Ok(reqwest::Client::builder()
+        .user_agent(concat!("vojo/", env!("CARGO_PKG_VERSION")))
+        .timeout(timeout)
+        .https_only(true)
+        .build()?)
+}
+/// Whether dotted version `a` is newer than `b`.
+pub fn newer(a: &str, b: &str) -> bool {
+    let parse = |v: &str| -> Vec<u64> { v.split('.').map(|n| n.parse().unwrap_or(0)).collect() };
+    let (mut a, mut b) = (parse(a), parse(b));
+    let len = a.len().max(b.len());
+    a.resize(len, 0);
+    b.resize(len, 0);
+    a > b
+}
+/// A newer published version, if the check finishes within a few seconds.
+pub async fn available() -> Option<String> {
+    let client = client(std::time::Duration::from_secs(4)).ok()?;
+    let (_, version) = latest(&client).await.ok()?;
+    newer(&version, env!("CARGO_PKG_VERSION")).then_some(version)
+}
 pub async fn run() -> Result<()> {
     use crate::install::EXE;
-    use std::time::Duration;
     let install_dir = crate::install::install_dir()?;
     ensure!(
         install_dir.join(EXE).is_file(),
@@ -134,27 +175,8 @@ pub async fn run() -> Result<()> {
         &install_dir.join("update.lock"),
     )
     .context("Another Vojo update is running")?;
-    let client = reqwest::Client::builder()
-        .user_agent(concat!("vojo/", env!("CARGO_PKG_VERSION")))
-        .timeout(Duration::from_secs(180))
-        .https_only(true)
-        .build()?;
-    let release: Release = serde_json::from_slice(
-        &download(
-            &client,
-            "https://api.github.com/repos/ripgrim/vojo/releases/latest",
-            1024 * 1024,
-        )
-        .await?,
-    )?;
-    let version = release
-        .tag_name
-        .strip_prefix('v')
-        .context("Invalid release tag")?;
-    ensure!(
-        !version.is_empty() && version.bytes().all(|b| b.is_ascii_digit() || b == b'.'),
-        "Invalid release version"
-    );
+    let client = client(std::time::Duration::from_secs(180))?;
+    let (release, version) = latest(&client).await?;
     let name = format!("vojo-{version}-{PLATFORM}.zip");
     let asset = |name: &str| -> Result<&str> {
         let matches: Vec<_> = release.assets.iter().filter(|a| a.name == name).collect();
@@ -192,6 +214,13 @@ pub async fn run() -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn compares_versions_numerically() {
+        assert!(newer("0.10.0", "0.9.9"));
+        assert!(newer("1.0", "0.99.0"));
+        assert!(!newer("0.8.0", "0.8"));
+        assert!(!newer("0.7.0", "0.8.0"));
+    }
     #[test]
     fn rejects_archive_traversal_and_case_collisions() {
         use std::io::Write;

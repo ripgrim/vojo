@@ -1,4 +1,6 @@
 mod compatibility;
+#[cfg(unix)]
+mod elevate;
 mod engine;
 mod files;
 mod install;
@@ -12,6 +14,7 @@ mod native;
 mod platform;
 mod reconcile;
 mod server;
+mod sourcemap;
 mod update;
 mod wizard;
 use anyhow::Result;
@@ -27,6 +30,7 @@ struct Cli {
 enum Command {
     /// Update Vojo and Kiln together after verifying the release SHA-256.
     Update,
+    #[command(hide = true)]
     /// Run native behavior and recovery/reopen checks in owned disposable processes.
     ProbeStudio {
         executable: std::path::PathBuf,
@@ -36,6 +40,7 @@ enum Command {
         #[arg(long, hide = true)]
         report: Option<std::path::PathBuf>,
     },
+    #[command(hide = true)]
     /// Verify a Studio executable without starting it or attaching to it.
     CheckStudio {
         executable: std::path::PathBuf,
@@ -43,9 +48,10 @@ enum Command {
         #[arg(long)]
         instructions: bool,
     },
+    #[command(hide = true)]
     /// Install Vojo and Kiln onto your user PATH. No administrator access required.
     Install,
-    /// Pick a Studio window and folder, then start two-way sync in the background.
+    /// Same as running vojo with nothing after it: connect Studio and a folder.
     Start {
         /// Local script folder. Omit to choose interactively.
         folder: Option<std::path::PathBuf>,
@@ -55,14 +61,17 @@ enum Command {
         #[arg(long)]
         yes: bool,
     },
-    /// Register this project's MCP with Claude Code.
+    #[command(hide = true)]
+    /// Connect Claude Code to Vojo (Vojo offers this on first start).
     Setup {
         #[arg(value_enum)]
         client: wizard::Client,
         #[arg(long)]
         root: Option<std::path::PathBuf>,
     },
+    #[command(hide = true)]
     Processes,
+    #[command(hide = true)]
     /// Start the persistent local server. Add --background to detach from the terminal.
     Serve {
         #[arg(long, default_value = ".")]
@@ -84,11 +93,13 @@ enum Command {
         #[arg(long)]
         root: Option<std::path::PathBuf>,
     },
+    #[command(hide = true)]
     /// Stdio MCP adapter for an already-running local server.
     Mcp {
         #[arg(long)]
         root: Option<std::path::PathBuf>,
     },
+    #[command(hide = true)]
     /// Invoke a named MCP tool. Arguments are a JSON object.
     Call {
         tool: String,
@@ -98,8 +109,16 @@ enum Command {
         root: std::path::PathBuf,
     },
 }
-#[tokio::main]
-async fn main() -> Result<()> {
+fn main() -> Result<()> {
+    // Before the runtime starts threads: a root Vojo works as its person.
+    #[cfg(unix)]
+    elevate::adopt_user()?;
+    tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()?
+        .block_on(run())
+}
+async fn run() -> Result<()> {
     match Cli::parse().command {
         Some(Command::Update) => update::run().await?,
         Some(Command::ProbeStudio {
@@ -177,15 +196,16 @@ async fn main() -> Result<()> {
                 result?;
             }
         }
-        Some(Command::Status { root }) => println!(
-            "{}",
-            server::remote(
-                &server::endpoint(&wizard::default_root(root)?)?,
-                "sync_status",
-                json!({})
-            )
-            .await?
-        ),
+        Some(Command::Status { root }) => {
+            let root = wizard::default_root(root)?;
+            let status =
+                server::remote(&server::endpoint(&root)?, "sync_status", json!({})).await?;
+            if std::io::IsTerminal::is_terminal(&std::io::stdout()) {
+                println!("{}", wizard::describe_status(&root, &status));
+            } else {
+                println!("{status}");
+            }
+        }
         Some(Command::Stop { root }) => server::stop(&wizard::default_root(root)?).await?,
         Some(Command::Mcp { root }) => server::stdio(&wizard::default_root(root)?).await?,
         Some(Command::Call { tool, args, root }) => println!(

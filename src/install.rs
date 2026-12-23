@@ -282,32 +282,131 @@ pub(crate) fn link_tools(directory: &Path) -> Result<()> {
     Ok(())
 }
 
-#[cfg(unix)]
+/// Whether this process already runs from the installed copy.
+pub fn running_installed() -> bool {
+    let (Ok(exe), Ok(dir)) = (std::env::current_exe(), install_dir()) else {
+        return false;
+    };
+    let canonical = |p: &Path| fs::canonicalize(p).ok();
+    canonical(&exe)
+        .and_then(|e| e.parent().map(Path::to_path_buf))
+        .is_some_and(|p| Some(p) == canonical(&dir))
+}
+
+/// The executable MCP clients should launch: the installed copy when there is
+/// one, so a registration survives the download folder being cleaned up.
+pub fn preferred_exe() -> Result<std::path::PathBuf> {
+    let installed = install_dir()?.join(EXE);
+    if installed.is_file() {
+        Ok(installed)
+    } else {
+        Ok(std::env::current_exe()?)
+    }
+}
+
+/// Install quietly for the guided start. Returns whether anything changed.
+pub fn install_quietly() -> Result<bool> {
+    install_files().map(|(changed, _)| changed)
+}
+
 pub fn install() -> Result<()> {
+    let (_, note) = install_files()?;
+    println!("{note}");
+    Ok(())
+}
+
+#[cfg(unix)]
+fn install_files() -> Result<(bool, String)> {
     let exe = std::env::current_exe()?;
     let directory = install_dir()?;
-    copy_release(
+    let mut changed = copy_release(
         exe.parent().context("Executable has no directory")?,
         &directory,
     )?;
     link_tools(&directory)?;
+    #[cfg(target_os = "macos")]
+    release_quarantine(&directory);
+    changed |= app_launcher(&directory.join(EXE));
     let bin = home()?.join(".local/bin");
-    println!("Installed Vojo and Kiln to {}", directory.display());
+    let mut note = format!("Installed Vojo and Kiln to {}", directory.display());
     let on_path =
         std::env::var_os("PATH").is_some_and(|path| std::env::split_paths(&path).any(|p| p == bin));
     if on_path {
-        println!("Open a new terminal and run: vojo");
+        note.push_str("\nOpen a new terminal and run: vojo");
     } else {
-        println!(
-            "{} is not on your PATH. Add this line to ~/.zprofile, then open a new terminal:\n  export PATH=\"$HOME/.local/bin:$PATH\"",
+        note.push_str(&format!(
+            "\n{} is not on your PATH. Add this line to ~/.zprofile, then open a new terminal:\n  export PATH=\"$HOME/.local/bin:$PATH\"",
             bin.display()
-        );
+        ));
     }
-    Ok(())
+    Ok((changed, note))
+}
+
+/// The person already chose to open this download, so Gatekeeper should not
+/// block the installed copies again (the old manual `xattr -d` step). Only
+/// Vojo's own installed files are touched.
+#[cfg(target_os = "macos")]
+fn release_quarantine(directory: &Path) {
+    let name = c"com.apple.quarantine";
+    for tool in [EXE, KILN] {
+        if let Ok(path) =
+            std::ffi::CString::new(directory.join(tool).as_os_str().as_encoded_bytes())
+        {
+            unsafe { libc::removexattr(path.as_ptr(), name.as_ptr(), libc::XATTR_NOFOLLOW) };
+        }
+    }
+}
+
+/// `~/Applications/Vojo.command` opens Vojo in Terminal from Finder or
+/// Spotlight. Best effort. Returns whether it changed.
+#[cfg(unix)]
+fn app_launcher(target: &Path) -> bool {
+    use std::os::unix::fs::PermissionsExt;
+    let Ok(home) = home() else { return false };
+    let dir = home.join("Applications");
+    let file = dir.join("Vojo.command");
+    let script = format!(
+        "#!/bin/sh\nexec '{}'\n",
+        target.to_string_lossy().replace('\'', "'\\''")
+    );
+    if fs::read_to_string(&file).is_ok_and(|s| s == script) {
+        return false;
+    }
+    fs::create_dir_all(&dir).is_ok()
+        && fs::write(&file, script).is_ok()
+        && fs::set_permissions(&file, fs::Permissions::from_mode(0o755)).is_ok()
+}
+
+/// A Start Menu entry so Vojo opens like any other app. Best effort: the
+/// install still succeeds without it. Returns whether one was created.
+#[cfg(windows)]
+fn start_menu_shortcut(target: &Path) -> bool {
+    let Some(appdata) = std::env::var_os("APPDATA") else {
+        return false;
+    };
+    let link =
+        std::path::PathBuf::from(appdata).join(r"Microsoft\Windows\Start Menu\Programs\Vojo.lnk");
+    if link.exists() {
+        return false;
+    }
+    let quote = |p: &Path| format!("'{}'", p.to_string_lossy().replace('\'', "''"));
+    let script = format!(
+        "$s=(New-Object -ComObject WScript.Shell).CreateShortcut({});$s.TargetPath={};$s.WorkingDirectory={};$s.Description='Sync scripts with Vortex Studio';$s.Save()",
+        quote(&link),
+        quote(target),
+        quote(target.parent().unwrap_or(target)),
+    );
+    std::process::Command::new("powershell")
+        .args(["-NoProfile", "-NonInteractive", "-Command", &script])
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status()
+        .is_ok_and(|s| s.success())
 }
 
 #[cfg(windows)]
-pub fn install() -> Result<()> {
+fn install_files() -> Result<(bool, String)> {
     let exe = std::env::current_exe()?;
     let directory = install_dir()?;
     let (previous, kind) = user_path()?;
@@ -316,11 +415,12 @@ pub fn install() -> Result<()> {
         updated.encode_utf16().count() < 32767,
         "User PATH would exceed the Windows limit"
     );
-    copy_release(
+    let mut changed = copy_release(
         exe.parent().context("Executable has no directory")?,
         &directory,
     )?;
     if updated != previous {
+        changed = true;
         let bytes = wide(&updated);
         let status = unsafe {
             RegSetKeyValueW(
@@ -348,11 +448,14 @@ pub fn install() -> Result<()> {
             );
         }
     }
-    println!(
-        "Installed Vojo and Kiln to {}\nOpen a new terminal and run: vojo",
-        directory.display()
-    );
-    Ok(())
+    changed |= start_menu_shortcut(&directory.join(EXE));
+    Ok((
+        changed,
+        format!(
+            "Installed Vojo and Kiln to {}\nOpen a new terminal and run: vojo",
+            directory.display()
+        ),
+    ))
 }
 
 #[cfg(test)]

@@ -29,7 +29,10 @@ impl Child {
                 child.env_remove(key);
             }
         }
-        let process = child.spawn().context("Launching disposable process")?;
+        // Verifier Vojos attach to Studio and need root in reserve; Studio itself does not.
+        let vojo = std::env::current_exe().is_ok_and(|exe| exe == command.get_program());
+        let process =
+            crate::elevate::spawn(&mut child, vojo).context("Launching disposable process")?;
         Ok(Self {
             pid: process.id(),
             process: Mutex::new(process),

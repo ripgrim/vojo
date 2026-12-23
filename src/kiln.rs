@@ -41,12 +41,16 @@ impl Kiln {
             use std::os::windows::process::CommandExt;
             command.creation_flags(0x08000000);
         }
-        let mut child = command
+        command
             .arg("--vojo")
             .arg(root)
             .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .spawn()
+            .stdout(Stdio::piped());
+        #[cfg(unix)]
+        let spawned = crate::elevate::spawn(&mut command, false);
+        #[cfg(not(unix))]
+        let spawned = command.spawn();
+        let mut child = spawned
             .with_context(|| format!("kiln.toml requires Kiln beside Vojo at {}", exe.display()))?;
         Ok(Self {
             input: child.stdin.take().unwrap(),

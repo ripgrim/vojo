@@ -43,6 +43,8 @@ pub struct Engine {
     retry_output: Option<Instant>,
     announced: BTreeSet<String>,
     undo: BTreeMap<String, (Value, String)>,
+    sourcemap_at: Option<Instant>,
+    sourcemap_off: bool,
 }
 
 pub fn string<'a>(v: &'a Value, k: &str) -> Result<&'a str> {
@@ -96,6 +98,8 @@ impl Engine {
             retry_output: None,
             announced: BTreeSet::new(),
             undo: BTreeMap::new(),
+            sourcemap_at: None,
+            sourcemap_off: false,
         })
     }
     fn call(&mut self, m: &str, a: Value) -> Result<Value> {
@@ -441,6 +445,38 @@ impl Engine {
             self.watching = false;
             self.last_error = Some(e.to_string());
             self.event("error", &format!("Sync stopped: {e}"));
+            return;
+        }
+        self.refresh_sourcemap();
+    }
+    /// Keep `sourcemap.json` current for editor autocomplete. Best effort: a
+    /// failure here never stops sync.
+    fn refresh_sourcemap(&mut self) {
+        // Kiln projects map their own sources (`sourcemap = true` in kiln.toml).
+        if self.sourcemap_off
+            || self.kiln.is_some()
+            || self
+                .sourcemap_at
+                .is_some_and(|t| t.elapsed() < Duration::from_secs(3))
+        {
+            return;
+        }
+        self.sourcemap_at = Some(Instant::now());
+        let Ok(tree) = self.call("instances", json!([])) else {
+            return;
+        };
+        let Some(rows) = tree["instances"].as_array() else {
+            return;
+        };
+        let map = crate::sourcemap::build(&self.root, rows);
+        if let Err(e) = crate::sourcemap::write(&self.root, &map)
+            && e.to_string().contains("not written by Vojo")
+        {
+            self.sourcemap_off = true;
+            self.event(
+                "info",
+                "sourcemap.json comes from another tool, so Vojo leaves it alone",
+            );
         }
     }
     fn remember(&mut self, mut r: Value) -> Result<Value> {

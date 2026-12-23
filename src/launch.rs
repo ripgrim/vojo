@@ -20,6 +20,11 @@ use windows_sys::Win32::{
     },
 };
 
+/// Windows never asks for a password to start the server.
+pub fn needs_password() -> bool {
+    false
+}
+
 pub(crate) fn quote(arg: &OsStr) -> Vec<u16> {
     let mut result = vec![b'"' as u16];
     let mut slashes = 0;

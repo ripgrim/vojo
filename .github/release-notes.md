@@ -9,6 +9,8 @@
    - **Mac:** right-click `vojo` and choose **Open**. macOS asks the first time because Vojo isn't from the App Store.
 4. Follow the prompts. Most of them only need Enter.
 
+On a Mac, macOS asks for your password each time Vojo starts syncing. The window says a script started by "vojo" wants administrator access; click **Allow Access**. macOS only lets an administrator connect one app to another, and Vojo uses that access only to connect to Studio.
+
 Vojo installs itself, then connects to Studio and keeps your scripts in sync. After that, open it from the Start menu on Windows, or type "Vojo" in Spotlight on a Mac. Open it again any time to check on sync or stop it.
 
 The first time Vojo sees a Studio version, it runs a safety check that takes a few minutes. Extra Studio windows may open and close during the check.

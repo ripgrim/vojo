@@ -1,4 +1,6 @@
 mod compatibility;
+#[cfg(unix)]
+mod elevate;
 mod engine;
 mod files;
 mod install;
@@ -107,8 +109,16 @@ enum Command {
         root: std::path::PathBuf,
     },
 }
-#[tokio::main]
-async fn main() -> Result<()> {
+fn main() -> Result<()> {
+    // Before the runtime starts threads: a root Vojo works as its person.
+    #[cfg(unix)]
+    elevate::adopt_user()?;
+    tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()?
+        .block_on(run())
+}
+async fn run() -> Result<()> {
     match Cli::parse().command {
         Some(Command::Update) => update::run().await?,
         Some(Command::ProbeStudio {

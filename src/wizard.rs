@@ -673,6 +673,11 @@ async fn connect(root: &Path, pid: u32, guided: bool) -> Result<(server::Endpoin
             return Ok((ep, false));
         }
     }
+    if crate::launch::needs_password() {
+        println!(
+            "\nmacOS will ask for your Mac password next. Its window says a script started\nby \"vojo\" wants administrator access: that is Vojo connecting to Studio.\nmacOS only lets an administrator connect one app to another. Type your\npassword and click Allow Access."
+        );
+    }
     let ep = with_progress(server::background(root, Some(pid))).await?;
     Ok((ep, true))
 }
@@ -911,7 +916,13 @@ fn finish(root: &Path) -> Result<()> {
 /// Plain-language advice for the errors people actually hit.
 fn advice(message: &str) -> &'static str {
     if message.contains("Frida could not attach") && cfg!(target_os = "macos") {
-        "macOS blocked Vojo from connecting to Studio. Connecting needs administrator\naccess or developer tools access on this Mac."
+        "macOS blocked Vojo from connecting to Studio. Open Vojo again and enter an\nadministrator's Mac password when asked."
+    } else if message.contains("cancelled the password prompt")
+        || message.contains("password prompt closed")
+    {
+        "Vojo needs your Mac password to connect to Studio. Open Vojo again when\nyou're ready."
+    } else if message.contains("did not accept the password") {
+        "macOS did not accept that password. Connecting needs the password of an\nadministrator account on this Mac. Open Vojo again to retry."
     } else if message.contains("owns this Studio process") {
         "Another Vojo is already syncing that Studio window. Open Vojo again and\nchoose Stop, or pick a different window."
     } else if message.contains("No editable Studio project") {
@@ -1010,6 +1021,9 @@ async fn scripted(folder: PathBuf, pid: u32) -> Result<()> {
         None => {
             pick_studio(Some(pid), false).await?;
             println!("Connecting to Studio...");
+            if crate::launch::needs_password() {
+                println!("macOS will ask for your Mac password; click Allow Access.");
+            }
             (server::background(&root, Some(pid)).await?, true)
         }
     };
@@ -1112,5 +1126,8 @@ mod tests {
         assert!(advice("Another Vojo server owns this Studio process").contains("Stop"));
         assert!(advice("connection refused (contract x)").contains("Studio version"));
         assert!(advice("anything else").contains("retry"));
+        assert!(
+            advice("You cancelled the password prompt, so Vojo did not connect").contains("ready")
+        );
     }
 }

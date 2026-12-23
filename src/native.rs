@@ -121,6 +121,14 @@ pub struct Bridge {
     failed: bool,
     probe: bool,
 }
+#[cfg(unix)]
+fn privileged<T>(work: impl FnOnce() -> T) -> T {
+    crate::elevate::as_root(work)
+}
+#[cfg(not(unix))]
+fn privileged<T>(work: impl FnOnce() -> T) -> T {
+    work()
+}
 impl Bridge {
     pub fn attach(pid: u32) -> Result<Self> {
         Self::attach_mode(pid, None)
@@ -170,59 +178,66 @@ impl Bridge {
             failed: false,
             probe,
         };
-        unsafe {
-            frida_init();
-            b.manager = frida_device_manager_new();
-            let mut error = null_mut();
-            b.device = frida_device_manager_get_device_by_type_sync(
-                b.manager,
-                0,
-                5000,
-                null_mut(),
-                &mut error,
-            );
-            check(error)?;
-            b.session = frida_device_attach_sync(b.device, pid, null_mut(), null_mut(), &mut error);
-            #[cfg(windows)]
-            check(error).context("Frida could not attach to Studio")?;
-            #[cfg(target_os="macos")]
-            check(error).context("Frida could not attach to Studio. macOS may require developer tools authorization or administrator permission. Vojo does not elevate privileges automatically")?;
-            let source = CString::new(format!(
-                "const VOJO_BINDINGS={};\nconst VOJO_MODULE_PATH={};\nconst VOJO_PROFILE={};\nconst VOJO_PROBE={};\nconst VOJO_LOCATORS={};\nconst VOJO_EXPECTED_REGISTRY={};\n{}\n{}\n{}\n{}\n{}",
-                serde_json::to_string(&verified.bindings)?,
-                serde_json::to_string(&before.0)?,
-                profile,
-                probe,
-                serde_json::to_string(&verified.locators)?,
-                serde_json::to_string(&verified.expected_registry)?,
-                include_str!("../agents/verify-bindings.js"),
-                include_str!("../agents/agent.js"),
-                include_str!("../agents/instance-agent.js"),
-                include_str!("../agents/output-agent.js"),
-                include_str!("../agents/registry-agent.js")
-            ))?;
-            b.script = frida_session_create_script_sync(
-                b.session,
-                source.as_ptr(),
-                null_mut(),
-                null_mut(),
-                &mut error,
-            );
-            check(error).context("Frida could not compile the native guards and bridge")?;
-            b.signal = g_signal_connect_data(
-                b.script,
-                c"message".as_ptr(),
-                Some(std::mem::transmute::<
-                    unsafe extern "C" fn(Ptr, *const c_char, Ptr, Ptr),
-                    unsafe extern "C" fn(),
-                >(message)),
-                (&mut *b.sender as *mut mpsc::Sender<String>).cast(),
-                None,
-                0,
-            );
-            frida_script_load_sync(b.script, null_mut(), &mut error);
-            check(error).context("Frida could not load the native guards and bridge")?;
-        }
+        // Attaching needs root on macOS; everything after it runs as the person.
+        privileged(|| -> Result<()> {
+            unsafe {
+                frida_init();
+                b.manager = frida_device_manager_new();
+                let mut error = null_mut();
+                b.device = frida_device_manager_get_device_by_type_sync(
+                    b.manager,
+                    0,
+                    5000,
+                    null_mut(),
+                    &mut error,
+                );
+                check(error)?;
+                b.session =
+                    frida_device_attach_sync(b.device, pid, null_mut(), null_mut(), &mut error);
+                #[cfg(windows)]
+                check(error).context("Frida could not attach to Studio")?;
+                #[cfg(target_os = "macos")]
+                check(error).context(
+                    "Frida could not attach to Studio. macOS requires administrator permission",
+                )?;
+                let source = CString::new(format!(
+                    "const VOJO_BINDINGS={};\nconst VOJO_MODULE_PATH={};\nconst VOJO_PROFILE={};\nconst VOJO_PROBE={};\nconst VOJO_LOCATORS={};\nconst VOJO_EXPECTED_REGISTRY={};\n{}\n{}\n{}\n{}\n{}",
+                    serde_json::to_string(&verified.bindings)?,
+                    serde_json::to_string(&before.0)?,
+                    profile,
+                    probe,
+                    serde_json::to_string(&verified.locators)?,
+                    serde_json::to_string(&verified.expected_registry)?,
+                    include_str!("../agents/verify-bindings.js"),
+                    include_str!("../agents/agent.js"),
+                    include_str!("../agents/instance-agent.js"),
+                    include_str!("../agents/output-agent.js"),
+                    include_str!("../agents/registry-agent.js")
+                ))?;
+                b.script = frida_session_create_script_sync(
+                    b.session,
+                    source.as_ptr(),
+                    null_mut(),
+                    null_mut(),
+                    &mut error,
+                );
+                check(error).context("Frida could not compile the native guards and bridge")?;
+                b.signal = g_signal_connect_data(
+                    b.script,
+                    c"message".as_ptr(),
+                    Some(std::mem::transmute::<
+                        unsafe extern "C" fn(Ptr, *const c_char, Ptr, Ptr),
+                        unsafe extern "C" fn(),
+                    >(message)),
+                    (&mut *b.sender as *mut mpsc::Sender<String>).cast(),
+                    None,
+                    0,
+                );
+                frida_script_load_sync(b.script, null_mut(), &mut error);
+                check(error).context("Frida could not load the native guards and bridge")?;
+            }
+            Ok(())
+        })?;
         let status = b.call("status", json!([]))?;
         ensure!(
             std::path::Path::new(status["module"].as_str().unwrap_or_default()).canonicalize()?

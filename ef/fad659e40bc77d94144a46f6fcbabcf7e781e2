@@ -1,0 +1,53 @@
+scripts/test-package.ps1
+  s_1541bd4f9e9edb::t_283e290f801ba4 19-23
+scripts/test-package.sh
+  s_1541bd4f9e9edb::t_283e290f801ba4 26-27
+.github/release-notes.md
+  s_1541bd4f9e9edb::t_283e290f801ba4 1-16,42
+Cargo.lock
+  s_1541bd4f9e9edb::t_8de8c44d12107c 2025
+Cargo.toml
+  s_1541bd4f9e9edb::t_b0c46653d65428 3
+kiln/Cargo.lock
+  s_1541bd4f9e9edb::t_9a3c3717dd4c71 5-18,84-89,96-101,108-120,141-146,153-158,189-199,246-263,285-305,368,371-372,448-457,460,467-470,478-483,490-498,505-513,532-540,547-555,568-596,618-636,652-772,790-808,822-833,892-897,960-999,1039-1044,1057-1069,1076-1125,1162-1196
+kiln/Cargo.toml
+  s_1541bd4f9e9edb::t_5dec295d51a959 3,6,16-19
+kiln/USAGE.md
+  s_1541bd4f9e9edb::t_21362304b6c93e 3,7-25
+kiln/src/main.rs
+  s_1541bd4f9e9edb::t_4db9a09f2356e6 4,24-25,27-28,44,49-56
+kiln/src/roblox.rs
+  s_1541bd4f9e9edb::t_f63318da111e94 1-546
+kiln/src/vrtx.rs
+  s_1541bd4f9e9edb::t_8bcb80a65ab27d 1,75-78,80,83-166
+kiln/tests/Garage.rbxmx
+  s_1541bd4f9e9edb::t_16da116af37c8d 1-12
+kiln/tests/convert.rs
+  s_1541bd4f9e9edb::t_52b36a23ab478b 1-77
+licenses/blake3-CC0.txt
+  s_1541bd4f9e9edb::t_ff6eed9ae025fb 1-121
+licenses/profiling-MIT.txt
+  s_1541bd4f9e9edb::t_5f80c48bebc1b8 1-21
+licenses/rbx-dom-MIT.txt
+  s_1541bd4f9e9edb::t_ab1074bba16531 1-21
+licenses/xml-rs-MIT.txt
+  s_1541bd4f9e9edb::t_189cdba70cf742 1-21
+scripts/release-licenses.py
+  s_1541bd4f9e9edb::t_051accc34cb523 10,12-21
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "effad659e40bc77d94144a46f6fcbabcf7e781e2",
+  "prompts": {},
+  "sessions": {
+    "s_1541bd4f9e9edb": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a29d2c-37b2-7472-a11b-05f8b0017019",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "grim <75869731+ripgrim@users.noreply.github.com>"
+    }
+  }
+}

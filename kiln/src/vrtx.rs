@@ -1,4 +1,4 @@
-//! Script-only VRTX v10. A path can be both a script and a parent.
+//! VRTX v10 script projects and Studio selections.
 use crate::project::Script;
 use anyhow::{Result, ensure};
 use std::collections::{BTreeMap, BTreeSet};
@@ -72,7 +72,95 @@ pub fn encode(scripts: &[Script], release: bool) -> Result<Vec<u8>> {
         }
         raw.push(0); // attributes
     }
+    compress(&raw, release)
+}
+
+fn compress(raw: &[u8], release: bool) -> Result<Vec<u8>> {
     let mut out = b"VRTX\x0a".to_vec();
-    out.extend(zstd::bulk::compress(&raw, if release { 19 } else { 3 })?);
+    out.extend(zstd::bulk::compress(raw, if release { 19 } else { 3 })?);
     Ok(out)
+}
+
+/// Selection rows use numerical parents since siblings may have identical names.
+#[derive(Debug)]
+pub enum Value<'a> {
+    Bool(bool),
+    Number(f64),
+    Text(&'a str),
+    Vector([f32; 3]),
+    Frame([f32; 3], Option<[f32; 4]>),
+    Color([f32; 3]),
+    Enum(&'static str, &'static str),
+}
+
+#[derive(Default)]
+pub struct Row<'a> {
+    pub class: &'static str,
+    pub parent: usize,
+    pub props: Vec<(&'static str, Value<'a>)>,
+    pub attrs: Vec<(&'a str, Value<'a>)>,
+}
+
+pub fn selection(rows: &[Row<'_>], release: bool) -> Result<Vec<u8>> {
+    let mut ids = BTreeMap::new();
+    let mut table = Vec::new();
+    let mut body = Vec::new();
+    let mut intern = |value| {
+        let next = ids.len();
+        *ids.entry(value).or_insert_with(|| {
+            text(&mut table, value);
+            next
+        })
+    };
+    number(&mut body, rows.len());
+    for (i, row) in rows.iter().enumerate() {
+        number(&mut body, intern(row.class));
+        ensure!(row.parent < i || i == 0, "Invalid selection hierarchy");
+        number(&mut body, i - row.parent);
+        for fields in [&row.props, &row.attrs] {
+            number(&mut body, fields.len());
+            for (key, value) in fields {
+                number(&mut body, intern(key));
+                match value {
+                    Value::Bool(b) => body.push(u8::from(*b)),
+                    Value::Number(n) => {
+                        ensure!(n.is_finite(), "Non-finite {key}");
+                        body.push(3);
+                        body.extend(n.to_le_bytes());
+                    }
+                    Value::Text(s) => {
+                        body.push(4);
+                        text(&mut body, s);
+                    }
+                    Value::Enum(kind, item) => {
+                        body.push(14);
+                        number(&mut body, intern(kind));
+                        number(&mut body, intern(item));
+                    }
+                    Value::Vector(v) | Value::Color(v) | Value::Frame(v, _) => {
+                        body.push(match value {
+                            Value::Vector(_) => 6,
+                            Value::Frame(_, Some(_)) => 8,
+                            Value::Frame(_, None) => 9,
+                            _ => 10,
+                        });
+                        for n in v {
+                            ensure!(n.is_finite(), "Non-finite {key}");
+                            body.extend(n.to_le_bytes());
+                        }
+                        if let Value::Frame(_, Some(quat)) = value {
+                            for n in quat {
+                                body.extend(n.to_le_bytes());
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    let mut raw = Vec::new();
+    number(&mut raw, ids.len());
+    raw.extend(table);
+    raw.extend(body);
+    compress(&raw, release)
 }

@@ -1,6 +1,7 @@
 mod bundle;
 mod declarations;
 mod project;
+mod roblox;
 mod syntax;
 #[cfg(test)]
 mod syntax_tests;
@@ -20,9 +21,11 @@ use std::{
 #[derive(Parser)]
 #[command(version, about)]
 struct Cli {
-    /// Project containing kiln.toml
-    #[arg(default_value = ".")]
+    /// Kiln project directory or Roblox .rbxlx, .rbxmx, .rbxl or .rbxm file
+    #[arg(default_value = ".", value_name = "INPUT")]
     project: PathBuf,
+    #[command(flatten)]
+    convert: roblox::Options,
     /// Compact dependencies and use stronger compression
     #[arg(long)]
     release: bool,
@@ -38,12 +41,19 @@ fn main() -> Result<()> {
         .stack_size(16 << 20)
         .spawn(move || run(cli))?
         .join()
-        .map_err(|_| anyhow::anyhow!("Kiln compiler thread failed"))?
+        .map_err(|_| anyhow::anyhow!("Kiln worker failed"))?
 }
 
 fn run(cli: Cli) -> Result<()> {
     let start = Instant::now();
-    let root = cli.project.canonicalize().context("Cannot open project")?;
+    let root = cli.project.canonicalize().context("Cannot open input")?;
+    if root.is_file() && !cli.vojo {
+        return roblox::convert(&cli.project, cli.convert, cli.release);
+    }
+    ensure!(
+        cli.convert == roblox::Options::default(),
+        "Conversion options require a Roblox file"
+    );
     let mut compiler = Compiler::default();
     if cli.vojo {
         let mut stdout = io::BufWriter::new(io::stdout().lock());

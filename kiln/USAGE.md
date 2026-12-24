@@ -1,8 +1,27 @@
 # Kiln
 
-Kiln compiles a script-only Vortex project. Vojo starts the sibling executable when the selected root contains `kiln.toml`. Plain Vojo projects have no compiler dependency.
+Kiln builds Vortex script projects and converts Roblox parts into Studio selections. Vojo starts the sibling executable when the selected root contains `kiln.toml`. Plain Vojo projects have no compiler dependency.
 
 Install the [Vojo release](https://github.com/ripgrim/vojo/releases/latest) for your platform. Starting with 0.9.0, `vojo install` and `vojo update` include Kiln. When upgrading from 0.8.0 or earlier, run `vojo update` twice this one time. The first run replaces the old updater and the second installs Kiln. Verify that `vojo --version` and `kiln --version` match.
+
+## Bring parts from Roblox into Vortex
+
+1. In Roblox Studio, select the part or model and use **Save to File** to save a `Door.rbxm` or `Door.rbxmx` file.
+2. Open a terminal in the folder where you saved it and run `kiln Door.rbxm`.
+3. In Vortex Studio, import `Door.vrtx` into your project. Look under `Workspace`. Studio may move the selection to the camera, preserving relative positions.
+
+A place export works too. Pick a unique name or a slash-separated path to extract just one branch.
+
+```powershell
+kiln "My Game.rbxlx" --select "Workspace/Garage/Door" -o Door.vrtx
+kiln "My Game.rbxl" --select Garage -o Garage.vrtx
+```
+
+With no selection, Kiln converts the place's Workspace or all roots of a model. The input stays untouched. Output defaults to a sibling `.vrtx` file. Pass `--force` to overwrite it. A custom `.rblx` filename still contains VRTX v10 data and may be ignored by Studio. Use `.vrtx` for import.
+
+Kiln carries over folders, models, primitive shapes, spawn locations, sizes, world transforms, colors, transparency, anchoring, collision flags, surfaces, basic attributes and attached point and spot lights. It reports material approximations and skipped classes. Check cylinder orientation in Studio. Scripts, constraints, terrain, decals and external assets do not transfer. MeshParts and unions are skipped unless you pass `--bounds` for oriented box placeholders. Parts with a child SpecialMesh retain the underlying primitive.
+
+Conversion runs offline. No Kiln project or running Studio session is required.
 
 ## Building from source
 

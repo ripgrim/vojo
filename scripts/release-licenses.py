@@ -7,8 +7,18 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 
-# These crates declare a license but omit the text from the published archive.
+# License texts missing from the archive or not detected by cargo-bundle-licenses.
 TEXTS = {
+    ("blake3", "1.8.9"): ("CC0-1.0", "blake3-CC0.txt"),
+    ("profiling", "1.0.18"): ("MIT", "profiling-MIT.txt"),
+    ("profiling-procmacros", "1.0.18"): ("MIT", "profiling-MIT.txt"),
+    ("rbx_binary", "3.1.0"): ("MIT", "rbx-dom-MIT.txt"),
+    ("rbx_dom_weak", "4.3.0"): ("MIT", "rbx-dom-MIT.txt"),
+    ("rbx_reflection", "7.0.1"): ("MIT", "rbx-dom-MIT.txt"),
+    ("rbx_reflection_database", "3.0.2+roblox-751"): ("MIT", "rbx-dom-MIT.txt"),
+    ("rbx_types", "3.2.0"): ("MIT", "rbx-dom-MIT.txt"),
+    ("rbx_xml", "3.1.0"): ("MIT", "rbx-dom-MIT.txt"),
+    ("xml-rs", "1.0.0"): ("MIT", "xml-rs-MIT.txt"),
     ("iced-x86", "1.21.0"): ("MIT", "iced-x86-MIT.txt"),
     ("yaxpeax-arm", "0.5.0"): ("0BSD", "yaxpeax-arm-0BSD.txt"),
     ("objc2-core-foundation", "0.3.2"): ("MIT", "objc2-MIT.txt"),

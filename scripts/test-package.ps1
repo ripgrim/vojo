@@ -16,6 +16,11 @@ try {
     if ($LASTEXITCODE -or !$version) { throw 'Standalone executable failed' }
     $kiln = Join-Path $bin 'kiln.exe'
     if ((& $kiln --version) -ne "kiln $version") { throw 'Wrong packaged Kiln version' }
+    $selection = Join-Path $testRoot 'Door.vrtx'
+    & $kiln (Join-Path $PSScriptRoot '../kiln/tests/Garage.rbxmx') --select Garage/Door -o $selection
+    if ($LASTEXITCODE -or (Get-Content -LiteralPath $selection -AsByteStream -TotalCount 5) -join ',' -ne '86,82,84,88,10') {
+        throw 'Packaged Kiln failed to convert the Roblox model to VRTX v10'
+    }
     $started = & $exe serve --root $project --background | ConvertFrom-Json
     if ($LASTEXITCODE) { throw 'Packaged server failed to start' }
     $status = & $exe status --root $project | ConvertFrom-Json

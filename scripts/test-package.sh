@@ -23,6 +23,8 @@ export HOME="$root/home"
 export PATH=/usr/bin:/bin:/usr/sbin:/sbin
 version=$("$exe" --version)
 [ "$("$root/bin/kiln" --version)" = "kiln ${version#vojo }" ]
+"$root/bin/kiln" "$(dirname "$0")/../kiln/tests/Garage.rbxmx" --select Garage/Door -o "$root/Door.vrtx"
+printf 'VRTX\012' | cmp - <(head -c 5 "$root/Door.vrtx")
 started=$("$exe" serve --root "$root/project" --background)
 pid=$(printf '%s' "$started" | /usr/bin/python3 -I -c 'import json,sys; print(json.load(sys.stdin)["pid"])')
 status=$("$exe" status --root "$root/project")

@@ -25,7 +25,9 @@ version=$("$exe" --version)
 [ "$("$root/bin/kiln" --version)" = "kiln ${version#vojo }" ]
 "$root/bin/kiln" "$(dirname "$0")/../kiln/tests/Garage.rbxmx" --select Garage/Door -o "$root/Door.vrtx"
 printf 'VRTX\012' | cmp - <(head -c 5 "$root/Door.vrtx")
-started=$("$exe" serve --root "$root/project" --background)
+# This server never attaches to Studio. A headless runner cannot answer
+# the macOS administrator prompt used for a real Studio connection.
+started=$(VOJO_NO_ELEVATE=1 "$exe" serve --root "$root/project" --background)
 pid=$(printf '%s' "$started" | /usr/bin/python3 -I -c 'import json,sys; print(json.load(sys.stdin)["pid"])')
 status=$("$exe" status --root "$root/project")
 printf '%s' "$status" | /usr/bin/python3 -I -c 'import json,sys; sys.exit(1 if json.load(sys.stdin)["connected"] else 0)' ||
